@@ -23,6 +23,7 @@ final class VoiceDownloads: ObservableObject {
 
     func refresh() {
         var found: Set<String> = ["apple-speech"]   // built into macOS
+        if NemotronModel.isOnThisMac { found.insert(NemotronModel.id) }
         for m in ModelCatalog.voice {
             guard let v = Self.version(for: m.id) else { continue }
             if AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: v), version: v) { found.insert(m.id) }

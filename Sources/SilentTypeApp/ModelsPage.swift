@@ -193,6 +193,10 @@ struct ModelsPage: View {
             Text(engine.speechReady ? "In use" : engine.speechStatusText).font(.caption).foregroundStyle(Theme.green)
         } else if m.id == "apple-speech" {
             Text("Built into macOS").font(.caption).foregroundStyle(.secondary)
+        } else if m.id == NemotronModel.id && !downloads.installed.contains(m.id) {
+            Text("Download needs access from FluidInference").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        } else if m.id == NemotronModel.id {
+            Text("On this Mac").font(.caption).foregroundStyle(.secondary)
         } else if downloads.installed.contains(m.id) {
             LinkButton(title: "Remove", icon: "trash", tint: .red) { removing = m }
         } else {

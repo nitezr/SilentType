@@ -406,7 +406,7 @@ private struct VoiceStep: View {
 
     /// Apple speech first: it works right now. Then the downloads, best first.
     private var models: [ModelInfo] {
-        let all = ModelCatalog.voice.filter(\.available)
+        let all = ModelCatalog.voice.filter { $0.available && ($0.id != NemotronModel.id || NemotronModel.isOnThisMac) }
         return all.filter { $0.id == "apple-speech" } + all.filter { $0.id != "apple-speech" }
     }
 
