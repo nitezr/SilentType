@@ -1,0 +1,138 @@
+import CoreImage
+import CoreVideo
+import Foundation
+import Vision
+
+/// One camera frame turned into a level, scaled 96×96 grey picture of the mouth.
+public struct MouthCrop: Sendable {
+    public static let side = 96
+    public let time: Double          // seconds, from the camera clock
+    public let pixels: [UInt8]       // row-major, top row first
+    /// How open the mouth is (lip gap over mouth width), for the live meter.
+    public let openness: Float
+}
+
+/// Finds the face in each frame, then cuts out the mouth the way the lip model was trained to see
+/// it: eyes level, a fixed face size, the mouth in the middle.
+public final class MouthTracker: @unchecked Sendable {
+    /// Distance between the eye centres, in pixels, in the crop. Auto-AVSR's training crops are cut
+    /// from faces warped onto its 68-point mean face, where the eye centres are 54.3 pixels apart.
+    static let eyeDistance: CGFloat = 54.3
+    /// Smoothing for position, size and angle, so the crop doesn't jitter between frames.
+    static let smoothing: CGFloat = 0.35
+
+    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    private var center: CGPoint?
+    private var scale: CGFloat = 1
+    private var angle: CGFloat = 0
+
+    public init() {}
+
+    public func reset() {
+        center = nil
+    }
+
+    /// nil when there's no face in the frame.
+    public func crop(_ buffer: CVPixelBuffer, time: Double) -> MouthCrop? {
+        let request = VNDetectFaceLandmarksRequest()
+        let handler = VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up)
+        guard (try? handler.perform([request])) != nil,
+              let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }),
+              let landmarks = face.landmarks,
+              let leftEye = landmarks.leftEye, let rightEye = landmarks.rightEye,
+              let lips = landmarks.outerLips else { return nil }
+
+        let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
+        let l = Self.mean(leftEye.pointsInImage(imageSize: size))
+        let r = Self.mean(rightEye.pointsInImage(imageSize: size))
+        let lipPoints = lips.pointsInImage(imageSize: size)
+        let mouth = Self.mean(lipPoints)
+        let eyes = hypot(r.x - l.x, r.y - l.y)
+        guard eyes > 4 else { return nil }
+
+        // Vision's image points have the origin at the bottom left, like Core Image.
+        let targetScale = Self.eyeDistance / eyes
+        let targetAngle = atan2(r.y - l.y, r.x - l.x)
+        if let c = center {
+            let k = Self.smoothing
+            center = CGPoint(x: c.x + (mouth.x - c.x) * k, y: c.y + (mouth.y - c.y) * k)
+            scale += (targetScale - scale) * k
+            angle += (targetAngle - angle) * k
+        } else {
+            center = mouth
+            scale = targetScale
+            angle = targetAngle
+        }
+        guard let c = center else { return nil }
+
+        let half = CGFloat(MouthCrop.side) / 2
+        let transform = CGAffineTransform(translationX: -c.x, y: -c.y)
+            .concatenating(CGAffineTransform(rotationAngle: -angle))
+            .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+            .concatenating(CGAffineTransform(translationX: half, y: half))
+        let image = CIImage(cvPixelBuffer: buffer)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+            .transformed(by: transform, highQualityDownsample: true)
+
+        let side = MouthCrop.side
+        var pixels = [UInt8](repeating: 0, count: side * side)
+        pixels.withUnsafeMutableBytes { ptr in
+            context.render(image, toBitmap: ptr.baseAddress!, rowBytes: side,
+                           bounds: CGRect(x: 0, y: 0, width: side, height: side),
+                           format: .L8, colorSpace: nil)
+        }
+        return MouthCrop(time: time, pixels: pixels, openness: Self.openness(lipPoints))
+    }
+
+    static func mean(_ points: [CGPoint]) -> CGPoint {
+        guard !points.isEmpty else { return .zero }
+        let sum = points.reduce(CGPoint.zero) { CGPoint(x: $0.x + $1.x, y: $0.y + $1.y) }
+        return CGPoint(x: sum.x / CGFloat(points.count), y: sum.y / CGFloat(points.count))
+    }
+
+    static func openness(_ points: [CGPoint]) -> Float {
+        guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+              let minY = points.map(\.y).min(), let maxY = points.map(\.y).max(), maxX > minX else { return 0 }
+        return Float((maxY - minY) / (maxX - minX))
+    }
+}
+
+/// Collects mouth crops while the key is held and turns them into a 25 fps clip for the model.
+public struct ClipBuilder: Sendable {
+    /// The lip model's input normalisation (Auto-AVSR's training statistics).
+    static let mean: Float = 0.421
+    static let std: Float = 0.165
+
+    public private(set) var crops: [MouthCrop] = []
+    public init() {}
+
+    public mutating func add(_ crop: MouthCrop) { crops.append(crop) }
+    public mutating func reset() { crops.removeAll() }
+
+    public var duration: Double {
+        guard let first = crops.first, let last = crops.last else { return 0 }
+        return last.time - first.time
+    }
+
+    /// Resamples to 25 fps by nearest frame, centre-crops 88×88 and normalises.
+    public func build() -> MouthClip? {
+        guard let first = crops.first, crops.count >= 2 else { return nil }
+        let count = Int((duration * MouthClip.framesPerSecond).rounded()) + 1
+        let side = MouthClip.side, full = MouthCrop.side, offset = (full - side) / 2
+        var pixels = [Float](repeating: 0, count: count * side * side)
+        var j = 0
+        for i in 0..<count {
+            let t = first.time + Double(i) / MouthClip.framesPerSecond
+            while j + 1 < crops.count && abs(crops[j + 1].time - t) <= abs(crops[j].time - t) { j += 1 }
+            let src = crops[j].pixels
+            let base = i * side * side
+            for y in 0..<side {
+                let row = (y + offset) * full + offset
+                for x in 0..<side {
+                    pixels[base + y * side + x] = (Float(src[row + x]) / 255 - Self.mean) / Self.std
+                }
+            }
+        }
+        return MouthClip(pixels: pixels, frameCount: count)
+    }
+}

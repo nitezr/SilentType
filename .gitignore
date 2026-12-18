@@ -1,0 +1,8 @@
+.build/
+dist/
+models/
+*.mlpackage
+*.mlmodelc
+.DS_Store
+.swiftpm/
+__pycache__/

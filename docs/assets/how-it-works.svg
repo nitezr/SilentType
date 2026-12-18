@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1020"/><stop offset="1" stop-color="#1A1440"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6FB5"/><stop offset="1" stop-color="#8B5CFF"/>
+    </linearGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#6B6FA8"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="340" rx="24" fill="url(#bg)"/>
+
+  <!-- card 1 -->
+  <g transform="translate(60 40)">
+    <rect width="340" height="260" rx="20" fill="#12152B" stroke="#2C3160"/>
+    <text x="28" y="44" font-size="15" font-weight="600" fill="#8B5CFF">STEP 1</text>
+    <g transform="translate(110 70)">
+      <rect width="120" height="96" rx="16" fill="#1E2245" stroke="#4A4F8A" stroke-width="2"/>
+      <rect x="6" y="6" width="108" height="78" rx="12" fill="#262B55"/>
+      <text x="60" y="58" font-size="40" fill="#FFFFFF" text-anchor="middle">⌥</text>
+    </g>
+    <text x="28" y="208" font-size="24" font-weight="700" fill="#FFFFFF">Hold Right Option</text>
+    <text x="28" y="238" font-size="16" fill="#8E93B8">Works in any app, anywhere.</text>
+  </g>
+  <line x1="410" y1="170" x2="460" y2="170" stroke="#6B6FA8" stroke-width="2.5" marker-end="url(#arr)"/>
+
+  <!-- card 2 -->
+  <g transform="translate(470 40)">
+    <rect width="340" height="260" rx="20" fill="#12152B" stroke="#2C3160"/>
+    <text x="28" y="44" font-size="15" font-weight="600" fill="#8B5CFF">STEP 2</text>
+    <g transform="translate(170 118)">
+      <rect x="-70" y="-48" width="140" height="96" rx="14" fill="none" stroke="#FF6FB5" stroke-width="2" stroke-dasharray="8 6" opacity="0.8"/>
+      <path d="M-44 0 C-31 -24 -13 -26 0 -14 C13 -26 31 -24 44 0 C23 -4 -23 -4 -44 0 Z" fill="url(#lip)"/>
+      <path d="M-44 4 C-23 34 23 34 44 4 C23 10 -23 10 -44 4 Z" fill="url(#lip)" opacity="0.85"/>
+    </g>
+    <text x="28" y="208" font-size="24" font-weight="700" fill="#FFFFFF">Mouth your words</text>
+    <text x="28" y="238" font-size="16" fill="#8E93B8">The camera reads your lips.</text>
+  </g>
+  <line x1="820" y1="170" x2="870" y2="170" stroke="#6B6FA8" stroke-width="2.5" marker-end="url(#arr)"/>
+
+  <!-- card 3 -->
+  <g transform="translate(880 40)">
+    <rect width="340" height="260" rx="20" fill="#12152B" stroke="#2C3160"/>
+    <text x="28" y="44" font-size="15" font-weight="600" fill="#8B5CFF">STEP 3</text>
+    <g transform="translate(40 72)">
+      <rect width="260" height="92" rx="12" fill="#1E2245" stroke="#3A3F70"/>
+      <text x="18" y="40" font-size="18" fill="#E8E8FF">Push the changes</text>
+      <text x="18" y="68" font-size="18" fill="#E8E8FF">to GitHub.<tspan fill="#A78BFF" dx="2">|</tspan></text>
+    </g>
+    <text x="28" y="208" font-size="24" font-weight="700" fill="#FFFFFF">Release. It's typed.</text>
+    <text x="28" y="238" font-size="16" fill="#8E93B8">Inserted at your cursor.</text>
+  </g>
+</svg>
