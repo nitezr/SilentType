@@ -1,7 +1,21 @@
-# SilentType
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="SilentType: type with your lips, no sound needed" width="100%">
+</p>
 
-**Silent dictation for macOS.** Hold a key, mouth your words, release, and the text appears at your cursor in any app.
-SilentType reads your lips through the webcam, so it works without a microphone or any sound.
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-14%2B-111?logo=apple&logoColor=white" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-native-8B5CFF" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Swift-5.10-F05138?logo=swift&logoColor=white" alt="Swift">
+  <img src="https://img.shields.io/badge/on--device-Core%20ML-FF6FB5" alt="Core ML">
+  <img src="https://img.shields.io/badge/license-MIT-2EA043" alt="MIT">
+</p>
+
+**SilentType** turns silent lip movements into text. Hold a key, mouth your words, release, and the text
+appears at your cursor in any app. It reads your lips through the webcam, so it works without a microphone or any sound.
+
+<p align="center">
+  <img src="docs/assets/how-it-works.svg" alt="Hold Right Option, mouth your words, release and the text is typed" width="100%">
+</p>
 
 ## Features
 
@@ -11,12 +25,26 @@ SilentType reads your lips through the webcam, so it works without a microphone 
 - **Smart cleanup.** A language model corrects words that look alike on the lips (e.g. "bat" vs "pat") before inserting.
 - **Native and lightweight.** A Swift menu-bar app built on Core ML and Apple Vision.
 
-## How it works
+## Under the hood
 
-```
-hold ⌥ (right) → webcam → face landmarks → mouth crops (25 fps) → lip-reading model (Core ML)
-                                                                         │
-       insert at cursor  ←  text cleanup (Apple Intelligence · Ollama · Claude · rules)  ←
+```mermaid
+flowchart LR
+    K([Hold ⌥]):::key --> C[Camera<br/>25 fps]
+    subgraph M [On your Mac]
+        direction LR
+        C --> F[Face landmarks<br/>Apple Vision]
+        F --> L[Mouth crops<br/>96 × 96]
+        L --> R[Lip-reading model<br/>Core ML]
+        R --> G[Top guesses]
+        G --> X{Text cleanup}
+    end
+    X -->|Apple Intelligence| T
+    X -->|Ollama| T
+    X -->|Claude · optional| T
+    T([Typed at your cursor]):::out
+
+    classDef key fill:#8B5CFF,stroke:#8B5CFF,color:#fff
+    classDef out fill:#FF6FB5,stroke:#FF6FB5,color:#fff
 ```
 
 ## Text cleanup
