@@ -12,7 +12,8 @@ so this fork is a personal tool, not a product. See `THIRD_PARTY_NOTICES`.
 
 - **Ollama cleanup in the native Mac app** (Settings → Text Cleanup → Ollama (local)): the lip
   reader's guesses are cleaned up by a local model (default `qwen3:4b-instruct`; plain
-  `qwen3:4b` thinks for minutes, so avoid it) instead of Apple
+  `qwen3:4b` thinks for minutes, so avoid it). It gets the short few-shot prompt; about 0.3 s
+  per cleanup on an M-series Air. instead of Apple
   Intelligence or Claude. Nothing leaves the Mac.
 
 ## Roadmap

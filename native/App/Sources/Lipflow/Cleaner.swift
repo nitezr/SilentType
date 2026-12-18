@@ -97,19 +97,22 @@ final class Cleaner: @unchecked Sendable {
 }
 
 extension Cleaner {
-    /// The full prompt, like Claude gets: a 4B+ local model follows it well enough, and the
-    /// Python app sends Ollama the same one.
+    /// The small prompt (lowercase guesses, worked examples), as Apple's model gets. With the full
+    /// prompt and ALL-CAPS guesses, qwen3:4b-instruct copies the caps and fixes nothing; with this
+    /// one it fixes "can you tend me the neck" → "Can you send me the deck?" in about 0.3 s (M-series Air).
     fileprivate func ollama(_ candidates: [String], context: String, words: [String], model: String) -> String? {
-        let prompt = Prompts.user(candidates: candidates, context: context, words: words)
+        let prompt = Prompts.smallUser(candidates: candidates, words: words)
         guard let reply = waitFor(timeout: OllamaAPI.timeout + 1, {
-            await OllamaClient.complete(model: model, system: Prompts.system, prompt: prompt)
+            await OllamaClient.complete(model: model, system: Prompts.smallInstructions, prompt: prompt)
         }) else { return nil }
         let out = TextRules.firstLine(of: reply)
-        guard !out.isEmpty, !TextRules.isAllUpper(out) else {
+        // A sentence, not an answer or an essay: at most twice the guess's length plus a few words.
+        let guessWords = candidates.first.map(Usage.wordCount) ?? 0
+        guard !out.isEmpty, !TextRules.isAllUpper(out), Usage.wordCount(out) <= guessWords * 2 + 4 else {
             Log.cleanup.info("ollama: reply rejected, using basic rules")
             return nil
         }
-        return out
+        return TextRules.fixCase(out)
     }
 }
 
