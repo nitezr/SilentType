@@ -252,7 +252,7 @@ struct ReadinessRing: View {
 
 struct ModelsPage: View {
     @ObservedObject var engine: DictationEngine
-    @State private var tab: ModelInfo.Kind = .voice
+    @State private var tab: ModelInfo.Kind = ModelInfo.Kind(rawValue: UserDefaults.standard.string(forKey: "debugModelsTab") ?? "") ?? .voice
     @State private var ollamaReady = false
     @State private var ollamaModels: [String] = []
     @State private var keys: Set<String> = []
@@ -269,20 +269,39 @@ struct ModelsPage: View {
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
 
-            ForEach(models) { m in
-                ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m),
-                          download: download(m), progress: downloads.progress[m.id], use: use(m)) {
-                    if let account = account(m) {
-                        Divider().padding(.vertical, 2)
-                        KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
-                    }
-                }
+            if tab == .cleanup {
+                sectionHeader("Offline", detail: "Runs on this Mac. Nothing leaves it.")
+                cards(models.filter { $0.runsOn != "Cloud" })
+                sectionHeader("Online", detail: "Uses your own key and sends only the text.")
+                    .padding(.top, 8)
+                cards(models.filter { $0.runsOn == "Cloud" })
+            } else {
+                cards(models)
             }
         }
         .onAppear(perform: refreshKeys)
         .task {
             ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
             ollamaReady = !ollamaModels.isEmpty
+        }
+    }
+
+    private func sectionHeader(_ title: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title).font(.headline)
+            Text(detail).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private func cards(_ list: [ModelInfo]) -> some View {
+        ForEach(list) { m in
+            ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m),
+                      download: download(m), progress: downloads.progress[m.id], use: use(m)) {
+                if let account = account(m) {
+                    Divider().padding(.vertical, 2)
+                    KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
+                }
+            }
         }
     }
 
@@ -329,7 +348,8 @@ struct ModelsPage: View {
             if engine.settings.cleanup == .openAI { return !keys.contains(Keychain.openAI) }
             if engine.settings.cleanup == .anthropic { return !keys.contains(Keychain.anthropic) }
             return false
-        case "ollama": return engine.settings.cleanup == .ollama && ollamaReady
+        case "ollama": return engine.settings.cleanup == .ollama && ollamaReady && !S1Mini.matches(engine.settings.ollamaModel)
+        case "s1-mini": return engine.settings.cleanup == .ollama && S1Mini.matches(engine.settings.ollamaModel) && S1Mini.installed(in: ollamaModels) != nil
         case "openai": return engine.settings.cleanup == .openAI && keys.contains(Keychain.openAI)
         case "anthropic": return engine.settings.cleanup == .anthropic && keys.contains(Keychain.anthropic)
         default: return false
@@ -343,6 +363,7 @@ struct ModelsPage: View {
         case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
         case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
+        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil ? "Installed in Ollama. Ready to use." : "To install, run in Terminal: \(S1Mini.pullCommand)"
         case "openai": return keys.contains(Keychain.openAI) ? "Model \(engine.settings.openAIModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         default:
@@ -360,6 +381,10 @@ struct ModelsPage: View {
             guard m.available, m.id != engine.settings.voiceModel, downloads.installed.contains(m.id) else { return nil }
             return { engine.update { $0.voiceModel = m.id } }
         case .cleanup:
+            if m.id == "s1-mini" {
+                guard let tag = S1Mini.installed(in: ollamaModels), !inUse(m) else { return nil }
+                return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = tag } }
+            }
             let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
             return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
         case .lips: return nil

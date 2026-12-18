@@ -117,6 +117,17 @@ final class FillerTests: XCTestCase {
 }
 
 
+final class S1MiniTests: XCTestCase {
+    func testControlLine() {
+        var r = CleanupRequest(source: .speech, candidates: ["so um hi"], words: [], style: .formal)
+        XCTAssertEqual(S1Mini.controlLine(r), "[Styling: formal] [Structure: prose] [Context: general]")
+        r.style = .standard; r.extra = "Write it as bullet points"
+        XCTAssertEqual(S1Mini.controlLine(r), "[Styling: semi-formal] [Structure: lists] [Context: general]")
+        XCTAssertEqual(S1Mini.messages(r)[1]["content"], "[Styling: semi-formal] [Structure: lists] [Context: general]\nso um hi")
+        XCTAssertEqual(S1Mini.installed(in: ["qwen3:4b", "hf.co/superwhisper/s1-mini-GGUF:Q4_K_M"]), "hf.co/superwhisper/s1-mini-GGUF:Q4_K_M")
+    }
+}
+
 final class PromptEngineTests: XCTestCase {
     func testPresetOverridesEngine() {
         let base = Settings()

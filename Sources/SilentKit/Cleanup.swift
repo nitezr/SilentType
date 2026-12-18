@@ -206,14 +206,22 @@ public struct OllamaCleanup: CleanupService {
     }
 
     public func clean(_ request: CleanupRequest) async throws -> String {
-        var messages: [[String: String]] = [["role": "system", "content": CleanupPrompt.system(request)]]
-        for (q, a) in CleanupPrompt.examples(request.source) {
-            messages.append(["role": "user", "content": q])
-            messages.append(["role": "assistant", "content": a])
+        var messages: [[String: String]]
+        var limit = 400
+        if S1Mini.matches(model) {
+            // S1-mini only works with its own system prompt and control line.
+            messages = S1Mini.messages(request)
+            limit = S1Mini.tokenLimit(request.candidates.first ?? "")
+        } else {
+            messages = [["role": "system", "content": CleanupPrompt.system(request)]]
+            for (q, a) in CleanupPrompt.examples(request.source) {
+                messages.append(["role": "user", "content": q])
+                messages.append(["role": "assistant", "content": a])
+            }
+            messages.append(["role": "user", "content": CleanupPrompt.user(request)])
         }
-        messages.append(["role": "user", "content": CleanupPrompt.user(request)])
         let body: [String: Any] = ["model": model, "messages": messages, "stream": false, "think": false,
-                                   "keep_alive": "30m", "options": ["temperature": 0, "num_predict": 400]]
+                                   "keep_alive": "30m", "options": ["temperature": 0, "num_predict": limit]]
         var req = URLRequest(url: base.appendingPathComponent("api/chat"))
         req.httpMethod = "POST"
         req.timeoutInterval = 20
@@ -226,6 +234,43 @@ public struct OllamaCleanup: CleanupService {
               let content = message["content"] as? String else { throw CleanupError.badReply(name) }
         return CleanupPrompt.tidy(content)
     }
+}
+
+// MARK: - S1-mini by Superwhisper
+
+/// "S1-mini" by "Superwhisper": a 0.6B transcript normalizer, run through Ollama.
+/// It is not a chat model: it needs this exact system prompt and a control line, or it garbles the text.
+public enum S1Mini {
+    /// The command the person runs themselves. SilentType never downloads it.
+    public static let pullCommand = "ollama pull hf.co/superwhisper/s1-mini-GGUF:Q4_K_M"
+
+    static let system = "You are a text normalizer for speech-to-text transcripts. The input begins with a control line specifying the styling, structure, and context settings; clean the transcript to match those settings and output only the cleaned text."
+
+    public static func matches(_ model: String) -> Bool { model.lowercased().contains("s1-mini") }
+
+    /// The installed Ollama tag for S1-mini, if any.
+    public static func installed(in models: [String]) -> String? { models.first(where: matches) }
+
+    static func controlLine(_ r: CleanupRequest) -> String {
+        let styling: String
+        switch r.style {
+        case .casual: styling = "semi-casual"
+        case .formal: styling = "formal"
+        default: styling = "semi-formal"
+        }
+        let ask = (r.extra ?? "").lowercased()
+        let structure = ask.contains("bullet") || ask.contains("list") ? "lists" : "prose"
+        let context = ask.contains("email") ? "email" : "general"
+        return "[Styling: \(styling)] [Structure: \(structure)] [Context: \(context)]"
+    }
+
+    static func messages(_ r: CleanupRequest) -> [[String: String]] {
+        [["role": "system", "content": system],
+         ["role": "user", "content": controlLine(r) + "\n" + (r.candidates.first ?? "")]]
+    }
+
+    /// About 1.3 x the input tokens plus a margin, as the model card advises.
+    static func tokenLimit(_ text: String) -> Int { max(64, Int(Double(text.count) / 4.0 * 1.3) + 32) }
 }
 
 // MARK: - Apple Intelligence

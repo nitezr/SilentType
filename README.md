@@ -141,6 +141,7 @@ SilentType's code is its own. Thanks to these projects for showing the way.
 ## Model credits
 
 - Parakeet TDT v2 and v3 by NVIDIA, CC-BY-4.0. Parakeet Ultra, Core ML build by FluidInference, CC-BY-4.0.
+- Cleanup can use "S1-mini" by "Superwhisper" through Ollama (Apache-2.0 with a naming term; see its [LICENSE](https://huggingface.co/superwhisper/s1-mini/blob/main/LICENSE) and [NOTICE](https://huggingface.co/superwhisper/s1-mini/blob/main/NOTICE)). SilentType does not ship or download it.
 - Speech runs through [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0).
 - Lip reading starts from Auto-AVSR (research use only, see MODEL_LICENSE.md).
 
