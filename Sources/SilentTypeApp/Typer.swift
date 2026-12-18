@@ -5,7 +5,13 @@ import Carbon.HIToolbox
 /// Puts text at the cursor of the frontmost app by pasting it. The text stays on the clipboard.
 enum Typer {
     /// macOS lets an app press keys for you only with Accessibility allowed.
-    static var canPaste: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
+    /// Accessibility is what lets an app post key presses. CGPreflightPostEventAccess can read false
+    /// even with Accessibility on (it tracks a separate entry), so it must not block the paste.
+    static var canPaste: Bool {
+        guard AXIsProcessTrusted() else { return false }
+        if !CGPreflightPostEventAccess() { _ = CGRequestPostEventAccess() }
+        return true
+    }
 
     /// Returns false when it could only copy the text (no permission to press ⌘V).
     @discardableResult

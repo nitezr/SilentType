@@ -623,6 +623,10 @@ struct WritingPage: View {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(preset.name).font(.system(size: 13, weight: .medium))
                                     Text(preset.instruction).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                    if let e = preset.engine {
+                                        Text(e.label.components(separatedBy: " (").first! + ((preset.model ?? "").isEmpty ? "" : " \u{00B7} \(preset.model!)"))
+                                            .font(.caption2.weight(.medium)).foregroundStyle(.tint)
+                                    }
                                 }
                                 Spacer(minLength: 12)
                                 Button("Edit") { editing = preset }.controlSize(.small)
@@ -674,7 +678,7 @@ struct WritingPage: View {
         }
         .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
         .sheet(item: $editing) { preset in
-            PromptEditor(preset: preset) { saved in
+            PromptEditor(preset: preset, settings: engine.settings) { saved in
                 engine.update { s in
                     if let i = s.prompts.firstIndex(where: { $0.id == saved.id }) { s.prompts[i] = saved } else { s.prompts.append(saved) }
                 }
@@ -1132,19 +1136,37 @@ struct FileTranscribeSheet: View {
 }
 
 
-/// Add or change a saved AI prompt.
+/// Add or change a saved AI prompt, with the AI and model it uses.
 struct PromptEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var instruction: String
+    @State private var engine: CleanupEngine?
+    @State private var model: String
+    @State private var ollamaModels: [String] = []
     private let id: String
+    private let settings: SilentKit.Settings
     private let onSave: (PromptPreset) -> Void
 
-    init(preset: PromptPreset, onSave: @escaping (PromptPreset) -> Void) {
+    private static let engines: [CleanupEngine] = [.appleIntelligence, .ollama, .openAI, .anthropic]
+
+    init(preset: PromptPreset, settings: SilentKit.Settings, onSave: @escaping (PromptPreset) -> Void) {
         _name = State(initialValue: preset.name)
         _instruction = State(initialValue: preset.instruction)
+        _engine = State(initialValue: preset.engine)
+        _model = State(initialValue: preset.model ?? "")
         id = preset.id
+        self.settings = settings
         self.onSave = onSave
+    }
+
+    private var defaultModel: String {
+        switch engine {
+        case .ollama: return settings.ollamaModel
+        case .openAI: return settings.openAIModel
+        case .anthropic: return settings.anthropicModel
+        default: return ""
+        }
     }
 
     var body: some View {
@@ -1158,18 +1180,60 @@ struct PromptEditor: View {
                 Text("Instruction for the AI").font(.callout.weight(.medium))
                 TextEditor(text: $instruction)
                     .font(.body)
-                    .frame(height: 110)
+                    .frame(height: 96)
                     .padding(6)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
                 Text("Say what to do with the dictated text, for example \u{201C}Turn it into a short bulleted list.\u{201D}")
                     .font(.caption).foregroundStyle(.secondary)
             }
+
+            Divider()
+
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                GridRow {
+                    Text("AI").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
+                    Picker("", selection: $engine) {
+                        Text("Same as Cleanup setting (\(settings.cleanup.label))").tag(CleanupEngine?.none)
+                        Divider()
+                        ForEach(Self.engines, id: \.self) { Text($0.label).tag(CleanupEngine?.some($0)) }
+                    }
+                    .labelsHidden()
+                    .onChange(of: engine) { _, _ in model = "" }
+                }
+                if engine == .ollama {
+                    GridRow {
+                        Text("Model").font(.callout.weight(.medium))
+                        Picker("", selection: $model) {
+                            Text("Default (\(settings.ollamaModel))").tag("")
+                            ForEach(ollamaModels, id: \.self) { Text($0).tag($0) }
+                        }
+                        .labelsHidden()
+                    }
+                } else if engine == .openAI || engine == .anthropic {
+                    GridRow {
+                        Text("Model").font(.callout.weight(.medium))
+                        TextField(defaultModel, text: $model).textFieldStyle(.roundedBorder)
+                    }
+                    GridRow(alignment: .top) {
+                        Text("API key").font(.callout.weight(.medium)).padding(.top, 4)
+                        KeyField(account: engine == .openAI ? Keychain.openAI : Keychain.anthropic,
+                                 provider: engine == .openAI ? "OpenAI" : "Anthropic",
+                                 settings: PromptPreset(name: name, instruction: instruction, engine: engine, model: model).applied(to: settings))
+                    }
+                }
+            }
+            if let engine {
+                Text(engine.explanation + (engine == .openAI || engine == .anthropic ? " One key per service, shared by every prompt." : ""))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     onSave(PromptPreset(id: id, name: name.trimmingCharacters(in: .whitespaces),
-                                        instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines)))
+                                        instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        engine: engine, model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model))
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1178,6 +1242,7 @@ struct PromptEditor: View {
             }
         }
         .padding(22)
-        .frame(width: 440)
+        .frame(width: 520)
+        .task { ollamaModels = await OllamaCleanup.installedModels(settings: settings) }
     }
 }

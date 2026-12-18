@@ -115,3 +115,15 @@ final class FillerTests: XCTestCase {
         XCTAssertNil(s.prompt(for: "com.tinyspeck.slackmacgap"))
     }
 }
+
+
+final class PromptEngineTests: XCTestCase {
+    func testPresetOverridesEngine() {
+        let base = Settings()
+        let p = PromptPreset(name: "x", instruction: "y", engine: .anthropic, model: "claude-opus-5-5")
+        let s = p.applied(to: base)
+        XCTAssertEqual(s.cleanup, .anthropic)
+        XCTAssertEqual(s.anthropicModel, "claude-opus-5-5")
+        XCTAssertEqual(PromptPreset(name: "x", instruction: "y").applied(to: base).cleanup, base.cleanup)
+    }
+}

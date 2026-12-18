@@ -304,7 +304,7 @@ final class DictationEngine: ObservableObject {
             let preset = style == .verbatim ? nil : settings.prompt(for: snapshot?.bundleID)
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
                                          extra: preset?.instruction, keepFillers: !settings.removeFillers)
-            let cleaned = await Cleanup.run(request, settings: settings)
+            let cleaned = await Cleanup.run(request, settings: preset?.applied(to: settings) ?? settings)
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }

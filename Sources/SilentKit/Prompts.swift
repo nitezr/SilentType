@@ -5,11 +5,33 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var name: String
     public var instruction: String
+    /// The AI this prompt uses. nil follows the Cleanup setting.
+    public var engine: CleanupEngine?
+    /// Model for that AI. nil or empty uses its default.
+    public var model: String?
 
-    public init(id: String = UUID().uuidString, name: String, instruction: String) {
+    public init(id: String = UUID().uuidString, name: String, instruction: String, engine: CleanupEngine? = nil, model: String? = nil) {
         self.id = id
         self.name = name
         self.instruction = instruction
+        self.engine = engine
+        self.model = model
+    }
+
+    /// Settings with this prompt's AI and model swapped in.
+    public func applied(to settings: Settings) -> Settings {
+        guard let engine else { return settings }
+        var s = settings
+        s.cleanup = engine
+        if let m = model?.trimmingCharacters(in: .whitespaces), !m.isEmpty {
+            switch engine {
+            case .ollama: s.ollamaModel = m
+            case .openAI: s.openAIModel = m
+            case .anthropic: s.anthropicModel = m
+            default: break
+            }
+        }
+        return s
     }
 
     public static let builtIn: [PromptPreset] = [
