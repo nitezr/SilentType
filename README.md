@@ -23,6 +23,7 @@ appears at your cursor in any app. It reads your lips through the webcam, so it 
 - **Works everywhere.** Text is inserted at the cursor in any app, from Slack to your code editor.
 - **On-device by default.** Face tracking, lip reading and text cleanup can all run locally on your Mac.
 - **Smart cleanup.** A language model corrects words that look alike on the lips (e.g. "bat" vs "pat") before inserting.
+- **Custom vocabulary.** Add names, products and jargon, plus "heard → type" fixes. Lip look-alikes such as "get hub" are matched to "GitHub" automatically.
 - **Native and lightweight.** A Swift menu-bar app built on Core ML and Apple Vision.
 
 ## Under the hood
@@ -55,7 +56,7 @@ Choose a cleanup engine in **Settings → Text Cleanup**:
 |---|---|---|
 | Apple Intelligence | On device | macOS 26 or later |
 | Ollama | On device | Default model `qwen3:4b-instruct` (`ollama pull qwen3:4b-instruct`) |
-| Claude | Cloud | Requires an Anthropic API key; only text is sent |
+| Claude (Haiku 5.5) | Cloud | Requires an Anthropic API key; only text is sent |
 | Off | On device | Built-in rules |
 
 ## Requirements
@@ -77,7 +78,6 @@ Model files are prepared once with `scripts/download-models.sh` and the tools in
 
 ## Roadmap
 
-- Custom vocabulary
 - Whisper mode (lips plus whispered audio)
 - Personalised lip model trained on your face
 - iPhone keyboard

@@ -51,6 +51,7 @@ final class AppController: ObservableObject {
     private var lastPasteAt: Date?
     private var onboarding: OnboardingWindow?
     private var settings: AppWindow?
+    private var vocabulary: AppWindow?
 
     private init() {}
 
@@ -392,6 +393,14 @@ final class AppController: ObservableObject {
                                  content: SettingsView(controller: self))
         }
         settings?.show()
+    }
+
+    func showVocabulary() {
+        if vocabulary == nil {
+            vocabulary = AppWindow(title: "SilentType Vocabulary", size: VocabularyView.size, showsTitle: true,
+                                   content: VocabularyView(onOpenFile: { [weak self] in self?.openWords() }))
+        }
+        vocabulary?.show()
     }
 
     /// The standard About panel, with a line on what SilentType is and a link to the project.

@@ -15,7 +15,7 @@ import FoundationModels
 final class Cleaner: @unchecked Sendable {
     struct Output {
         let text: String
-        /// For history.jsonl, e.g. "claude (claude-opus-5-5)" or "basic".
+        /// For history.jsonl, e.g. "claude (claude-haiku-5-5)" or "basic".
         let backend: String
     }
 
@@ -48,8 +48,9 @@ final class Cleaner: @unchecked Sendable {
     }
 
     func clean(_ raw: [String], context: String) -> Output {
-        let words = Storage.loadWords()
-        let candidates = TextRules.prepare(raw, words: words)
+        let contents = Storage.wordsFile()
+        let words = Vocab.parse(contents), fixes = Vocab.parseFixes(contents)
+        let candidates = TextRules.prepare(raw.map { Vocab.apply($0, terms: words, fixes: fixes) }, words: words)
         guard let top = candidates.first else { return Output(text: "", backend: "none") }
         var text: String?
         var used = "basic"
@@ -69,7 +70,8 @@ final class Cleaner: @unchecked Sendable {
         }
         if text == nil { used = "basic" }
         let chosen = (text ?? TextRules.basicCleanup(top)).trimmingCharacters(in: .whitespacesAndNewlines)
-        return Output(text: Vocab.applyCase(chosen, words: words), backend: used)
+        let fixed = Vocab.apply(chosen, terms: words, fixes: fixes)
+        return Output(text: Vocab.applyCase(fixed, words: words), backend: used)
     }
 
     private func apple(_ candidates: [String], words: [String]) -> String? {

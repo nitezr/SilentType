@@ -121,6 +121,34 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(TextRules.prepare(["A", " ", "A", "B PRIYA"], words: ["Priya"]), ["B PRIYA", "A"])
     }
 
+    func testVocabFixes() {
+        let file = "GitHub\n# a comment\nfly day -> Friday\npria → Priya\nbroken ->\n"
+        XCTAssertEqual(Vocab.parse(file), ["GitHub", "Friday", "Priya", "broken ->"])
+        let fixes = Vocab.parseFixes(file)
+        XCTAssertEqual(fixes.map { $0.heard }, ["fly day", "pria"])
+        XCTAssertEqual(fixes.map { $0.wanted }, ["Friday", "Priya"])
+        XCTAssertEqual(Vocab.apply("see pria on FLY DAY.", terms: [], fixes: fixes), "see Priya on Friday.")
+
+        let saved = Vocab.serialize(terms: ["GitHub", "Priya"], fixes: [(heard: "pria", wanted: "Priya")])
+        XCTAssertEqual(Vocab.parse(saved), ["GitHub", "Priya"])
+        XCTAssertEqual(Vocab.parseFixes(saved).count, 1)
+    }
+
+    func testVocabLookalikes() {
+        XCTAssertEqual(Vocab.lookalikeKey("GitHub"), Vocab.lookalikeKey("get hub"))
+        XCTAssertEqual(Vocab.lookalikeKey("bush"), Vocab.lookalikeKey("push"))
+        let terms = ["GitHub", "Kubernetes", "SilentType", "Priya"]
+        XCTAssertEqual(Vocab.applyLookalikes("push the changes to get hub.", terms: terms),
+                       "push the changes to GitHub.")
+        XCTAssertEqual(Vocab.applyLookalikes("PUSH TO GIT HUB", terms: terms), "PUSH TO GitHub")
+        XCTAssertEqual(Vocab.applyLookalikes("deploy to cooper netties", terms: terms), "deploy to Kubernetes")
+        XCTAssertEqual(Vocab.applyLookalikes("try silent type today", terms: terms), "try SilentType today")
+        // everyday words are left alone: short keys and runs much longer than the term don't match
+        XCTAssertEqual(Vocab.applyLookalikes("the cat by the door", terms: terms), "the cat by the door")
+        XCTAssertEqual(Vocab.applyLookalikes("ask pria", terms: terms), "ask pria")
+        XCTAssertEqual(Vocab.applyLookalikes("GitHub is up", terms: terms), "GitHub is up")
+    }
+
     func testPrompts() {
         let prompt = Prompts.user(candidates: ["HELLO WORLD", "YELLOW WORLD"], context: "Hi.", words: ["SilentType"])
         XCTAssertEqual(prompt, """
@@ -168,13 +196,13 @@ final class CleanupTests: XCTestCase {
 
     func testClaudeRequestAndResponse() throws {
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: ClaudeAPI.body(system: "S", prompt: "P")) as? [String: Any])
-        XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
+        XCTAssertEqual(body["model"] as? String, "claude-haiku-5-5")
         XCTAssertEqual(body["max_tokens"] as? Int, 1024)
-        XCTAssertEqual(body["fallbacks"] as? String, "default")
+        XCTAssertNil(body["fallbacks"])
         XCTAssertEqual((body["output_config"] as? [String: String])?["effort"], "low")
         XCTAssertNil(body["temperature"])
         XCTAssertNil(body["thinking"])
-        XCTAssertEqual(ClaudeAPI.headers(apiKey: "k")["anthropic-beta"], "server-side-fallback-2026-07-01")
+        XCTAssertNil(ClaudeAPI.headers(apiKey: "k")["anthropic-beta"])
 
         let ok = Data(#"{"stop_reason":"end_turn","content":[{"type":"thinking","thinking":""},{"type":"text","text":" Hello world. "}]}"#.utf8)
         XCTAssertEqual(ClaudeAPI.text(fromResponse: ok), "Hello world.")

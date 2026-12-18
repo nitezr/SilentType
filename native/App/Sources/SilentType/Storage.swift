@@ -116,14 +116,25 @@ enum Storage {
         }
     }
 
-    /// Your custom words, creating words.txt from the template the first time.
-    static func loadWords() -> [String] {
+    /// The words.txt text, creating it from the template the first time.
+    static func wordsFile() -> String {
         ensureHome()
         if !FileManager.default.fileExists(atPath: words.path) {
             try? Vocab.template.write(to: words, atomically: true, encoding: .utf8)
         }
-        guard let contents = try? String(contentsOf: words, encoding: .utf8) else { return [] }
-        return Vocab.parse(contents)
+        return (try? String(contentsOf: words, encoding: .utf8)) ?? ""
+    }
+
+    /// Your custom words (fix targets included).
+    static func loadWords() -> [String] { Vocab.parse(wordsFile()) }
+
+    /// Your "heard -> wanted" fixes.
+    static func loadFixes() -> [(heard: String, wanted: String)] { Vocab.parseFixes(wordsFile()) }
+
+    /// Save the Vocabulary screen's lists back to words.txt.
+    static func saveVocabulary(terms: [String], fixes: [(heard: String, wanted: String)]) {
+        ensureHome()
+        try? Vocab.serialize(terms: terms, fixes: fixes).write(to: words, atomically: true, encoding: .utf8)
     }
 
     static func appendHistory(_ entry: HistoryEntry) {

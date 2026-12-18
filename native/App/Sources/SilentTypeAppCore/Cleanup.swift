@@ -309,19 +309,121 @@ public enum TextRules {
     }
 }
 
-/// Your own words: names and terms lip reading can't guess, one per line in words.txt.
+/// Your own words: names and terms lip reading can't guess, one per line in words.txt, plus fixes
+/// written as `heard -> wanted` for mistakes the lip reader keeps making.
 public enum Vocab {
     public static let template = """
-    # SilentType custom words: one name or term per line, written how you want it typed.
-    # When one of the model's top guesses contains a word from this list, that guess wins.
+    # SilentType vocabulary.
+    # One name or term per line, written the way you want it typed:
     SilentType
+    # Fixes for words SilentType keeps getting wrong: what it typed -> what you want.
+    # get hub -> GitHub
 
     """
 
+    static let arrows = ["->", "→"]
+
+    /// Your terms: every non-comment line, plus the right-hand side of each fix.
     public static func parse(_ contents: String) -> [String] {
+        var out: [String] = []
+        for line in lines(contents) {
+            let term = fix(from: line)?.wanted ?? line
+            if !out.contains(where: { $0.caseInsensitiveCompare(term) == .orderedSame }) { out.append(term) }
+        }
+        return out
+    }
+
+    /// Your fixes, in file order.
+    public static func parseFixes(_ contents: String) -> [(heard: String, wanted: String)] {
+        lines(contents).compactMap(fix(from:))
+    }
+
+    static func lines(_ contents: String) -> [String] {
         contents.split(whereSeparator: { $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+    }
+
+    static func fix(from line: String) -> (heard: String, wanted: String)? {
+        for arrow in arrows {
+            let parts = line.components(separatedBy: arrow)
+            guard parts.count == 2 else { continue }
+            let heard = parts[0].trimmingCharacters(in: .whitespaces)
+            let wanted = parts[1].trimmingCharacters(in: .whitespaces)
+            if !heard.isEmpty && !wanted.isEmpty { return (heard, wanted) }
+        }
+        return nil
+    }
+
+    /// Write terms and fixes back as a words.txt file (used by the Settings screen).
+    public static func serialize(terms: [String], fixes: [(heard: String, wanted: String)]) -> String {
+        var s = "# SilentType vocabulary. One name or term per line, written the way you want it typed.\n"
+        let fixTargets = Set(fixes.map { $0.wanted.lowercased() })
+        for t in terms where !fixTargets.contains(t.lowercased()) { s += t + "\n" }
+        if !fixes.isEmpty {
+            s += "# Fixes: what SilentType typed -> what you want.\n"
+            for f in fixes { s += "\(f.heard) -> \(f.wanted)\n" }
+        }
+        return s
+    }
+
+    // MARK: lip look-alikes
+
+    /// A rough "what it looks like on the lips" key for a spelling: letters that share a mouth shape
+    /// collapse together (p/b/m, f/v, t/d/n, s/z, k/g/c/q), vowels, w and y vanish, and repeats merge.
+    /// "bush" and "push" share a key, and so do "get hub" and "GitHub".
+    public static func lookalikeKey(_ text: String) -> String {
+        let map: [Character: Character] = ["b": "p", "m": "p", "v": "f", "d": "t", "n": "t", "z": "s",
+                                           "c": "k", "g": "k", "q": "k", "x": "k"]
+        var out: [Character] = []
+        for ch in text.lowercased() where ch.isLetter {
+            if "aeiouwy".contains(ch) { continue }
+            let c = map[ch] ?? ch
+            if out.last != c { out.append(c) }
+        }
+        return String(out)
+    }
+
+    /// Shorter keys match too many everyday words ("Ben" would catch "pen" and "men").
+    static let minLookalikeKey = 4
+
+    /// Apply your fixes, then swap any run of 1–3 words that looks like one of your terms on the lips.
+    public static func apply(_ text: String, terms: [String], fixes: [(heard: String, wanted: String)]) -> String {
+        var t = text
+        for f in fixes {
+            let pattern = "\\b" + NSRegularExpression.escapedPattern(for: f.heard) + "\\b"
+            t = TextRules.replace(pattern, in: t, with: NSRegularExpression.escapedTemplate(for: f.wanted),
+                                  caseInsensitive: true)
+        }
+        return applyLookalikes(t, terms: terms)
+    }
+
+    public static func applyLookalikes(_ text: String, terms: [String]) -> String {
+        let targets = terms.map { (term: $0, key: lookalikeKey($0)) }.filter { $0.key.count >= minLookalikeKey }
+        guard !targets.isEmpty else { return text }
+        var words = text.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        var i = 0
+        while i < words.count {
+            for span in stride(from: min(3, words.count - i), through: 1, by: -1) {
+                let chunk = words[i..<(i + span)]
+                // keep punctuation at the end of the last word, e.g. "hub." -> "GitHub."
+                let last = chunk.last!
+                let trailing = String(last.reversed().prefix(while: { !$0.isLetter && !$0.isNumber }).reversed())
+                let joined = chunk.joined(separator: " ")
+                let core = String(joined.dropLast(trailing.count))
+                let key = lookalikeKey(core)
+                guard key.count >= minLookalikeKey,
+                      let hit = targets.first(where: { $0.key == key }),
+                      core.caseInsensitiveCompare(hit.term) != .orderedSame else { continue }
+                // a run of words must be about as long as the term, so "the cat by" can't become a name
+                let letters = core.filter(\.isLetter).count, termLetters = hit.term.filter(\.isLetter).count
+                guard abs(letters - termLetters) * 3 <= termLetters else { continue }
+                words.replaceSubrange(i..<(i + span), with: [hit.term + trailing])
+                break
+            }
+            i += 1
+        }
+        return words.joined(separator: " ")
     }
 
     /// Stable sort: guesses containing more of your words first.
@@ -352,16 +454,16 @@ public enum Vocab {
 /// The Messages API request SilentType sends (raw HTTPS: there is no official Swift SDK).
 public enum ClaudeAPI {
     public static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
-    public static let model = "claude-opus-5-5"
+    /// The fastest current Claude model. Haiku has no server-side refusal fallback; a refusal falls
+    /// back to the offline rules like any other failure.
+    public static let model = "claude-haiku-5-5"
     public static let version = "2026-10-21"
-    public static let beta = "server-side-fallback-2026-07-01"
     public static let timeout: Double = 10
 
     public static func headers(apiKey: String) -> [String: String] {
         [
             "x-api-key": apiKey,
             "anthropic-version": version,
-            "anthropic-beta": beta,
             "content-type": "application/json",
         ]
     }
@@ -372,7 +474,6 @@ public enum ClaudeAPI {
             "max_tokens": 1024,
             "system": system,
             "output_config": ["effort": "low"],
-            "fallbacks": "default",
             "messages": [["role": "user", "content": prompt]],
         ]
         return (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()

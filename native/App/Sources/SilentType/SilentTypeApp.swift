@@ -68,7 +68,7 @@ private struct MenuContent: View {
         Button("Copy Last Dictation") { controller.copyLast() }
             .disabled(controller.lastOutput.isEmpty)
         Button("Open History") { controller.openHistory() }
-        Button("Edit Custom Words…") { controller.openWords() }
+        Button("Vocabulary…") { controller.showVocabulary() }
         Divider()
         Picker(selection: $cleanupRaw) {
             ForEach(CleanupChoice.allCases) { choice in

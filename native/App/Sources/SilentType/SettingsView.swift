@@ -113,8 +113,8 @@ struct SettingsView: View {
             Section("General") {
                 Toggle("Open SilentType when you log in", isOn: $launchAtLogin)
                 Toggle("Keep my last 100 clips on this Mac", isOn: $saveClips)
-                LabeledContent("Custom words") {
-                    Button("Edit…") { controller.openWords() }
+                LabeledContent("Vocabulary") {
+                    Button("Edit…") { controller.showVocabulary() }
                 }
                 LabeledContent("Your data") {
                     Button("Show in Finder") { controller.openDataFolder() }
