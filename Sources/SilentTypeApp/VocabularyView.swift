@@ -1,3 +1,5 @@
+import AppKit
+import UniformTypeIdentifiers
 import Combine
 import SilentKit
 import SwiftUI
@@ -35,6 +37,12 @@ struct VocabularyView: View {
                 Spacer()
                 TextField("Search", text: $filter).textFieldStyle(.roundedBorder).frame(width: 160)
                 Button("Bulk add…") { showImport = true }.buttonStyle(QuietButtonStyle())
+                Menu("JSON") {
+                    Button("Import JSON…", action: importJSON)
+                    Button("Export JSON…", action: exportJSON)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .help("Import or export your words and fixes as a JSON file")
             }
 
             if tab == .words { wordsTab } else { fixesTab }
@@ -163,6 +171,43 @@ struct VocabularyView: View {
         let words = newWord.split(separator: ",").map(String.init)
         change { $0.add(words: words) }
         newWord = ""
+    }
+
+    /// Exports words and fixes as `{"words": [...], "replacements": [{"heard": ..., "write": ...}]}`.
+    private func exportJSON() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "SilentType Vocabulary.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {
+            try encoder.encode(Vocabulary.load()).write(to: url, options: .atomic)
+            importResult = "Exported \(vocabulary.words.count) words and \(vocabulary.replacements.count) fixes."
+        } catch { importResult = "Couldn't export: \(error.localizedDescription)" }
+    }
+
+    /// Imports the same format and merges it in (duplicates are skipped). A plain JSON array of
+    /// words also works.
+    private func importJSON() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        let incoming: Vocabulary
+        if let v = try? JSONDecoder().decode(Vocabulary.self, from: data) {
+            incoming = v
+        } else if let words = try? JSONDecoder().decode([String].self, from: data) {
+            incoming = Vocabulary(words: words)
+        } else {
+            importResult = "That file isn't a SilentType vocabulary JSON."
+            return
+        }
+        var addedWords = 0, addedFixes = 0
+        change {
+            addedWords = $0.add(words: incoming.words).count
+            addedFixes = $0.add(replacements: incoming.replacements)
+        }
+        importResult = "Imported \(addedWords) new words and \(addedFixes) new fixes."
     }
 
     private func addFix() {

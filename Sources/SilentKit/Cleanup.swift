@@ -280,11 +280,10 @@ public enum Cleanup {
         case .off: return []
         case .appleIntelligence: return [AppleIntelligenceCleanup()]
         case .ollama: return ollama.map { [$0] } ?? []
+        case .openAI: return OpenAICleanup(settings: settings).map { [$0] } ?? []
+        case .anthropic: return AnthropicCleanup(settings: settings).map { [$0] } ?? []
         case .automatic:
-            var engines: [CleanupService] = []
-            if let ollama, await ollama.isReady() { engines.append(ollama) }
-            if AppleIntelligenceCleanup.isAvailable { engines.append(AppleIntelligenceCleanup()) }
-            return engines
+            return AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
         }
     }
 }

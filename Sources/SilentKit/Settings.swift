@@ -58,22 +58,26 @@ public enum InputMode: String, Codable, CaseIterable, Sendable {
 
 /// Which on-device model tidies the text. Nothing ever leaves this Mac.
 public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
-    case automatic, appleIntelligence, ollama, off
+    case automatic, appleIntelligence, ollama, openAI, anthropic, off
 
     public var label: String {
         switch self {
         case .automatic: return "Automatic"
         case .appleIntelligence: return "Apple Intelligence"
         case .ollama: return "Ollama (local)"
+        case .openAI: return "OpenAI (cloud, your key)"
+        case .anthropic: return "Anthropic (cloud, your key)"
         case .off: return "Off"
         }
     }
 
     public var explanation: String {
         switch self {
-        case .automatic: return "Uses Ollama if it's running on this Mac, otherwise Apple Intelligence."
+        case .automatic: return "Apple Intelligence, on this Mac."
         case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
-        case .ollama: return "A model you run locally with Ollama. Usually the most accurate."
+        case .ollama: return "Any model you have already installed in Ollama on this Mac. SilentType never downloads one."
+        case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
+        case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."
         case .off: return "Types exactly what was recognised, with basic capitals and punctuation."
         }
     }
@@ -96,9 +100,11 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Read the app and the text around your cursor so cleanup fits what you're writing.
     public var screenContext = true
     public var showPreview = true
-    public var cleanup: CleanupEngine = .automatic
+    public var cleanup: CleanupEngine = .appleIntelligence
     public var ollamaModel = "qwen3:4b-instruct"
     public var ollamaURL = "http://127.0.0.1:11434"
+    public var openAIModel = "gpt-6-luna"
+    public var anthropicModel = "claude-haiku-5-5"
     /// Per-app writing style, keyed by bundle identifier. Overrides `OutputRules.defaults`.
     public var appStyles: [String: AppStyle] = [:]
     /// Apps SilentType never reads context from (bundle identifiers).
@@ -125,6 +131,8 @@ public struct Settings: Codable, Equatable, Sendable {
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
         cleanup = v(.cleanup, d.cleanup)
+        openAIModel = v(.openAIModel, d.openAIModel)
+        anthropicModel = v(.anthropicModel, d.anthropicModel)
         ollamaModel = v(.ollamaModel, d.ollamaModel)
         ollamaURL = v(.ollamaURL, d.ollamaURL)
         appStyles = v(.appStyles, d.appStyles)
@@ -164,6 +172,8 @@ public struct Settings: Codable, Equatable, Sendable {
             voiceModel = value
         case "cameraID": cameraID = value.isEmpty || value == "auto" ? nil : value
         case "ollamaModel": ollamaModel = value
+        case "openAIModel": openAIModel = value
+        case "anthropicModel": anthropicModel = value
         case "ollamaURL":
             var copy = self; copy.ollamaURL = value
             guard copy.localOllamaURL != nil else { return "ollamaURL must point at this Mac (127.0.0.1 or localhost)" }
@@ -188,6 +198,6 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID",
-                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel",
+                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
 }

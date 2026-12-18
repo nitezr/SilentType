@@ -214,10 +214,11 @@ struct ModelsPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var tab: ModelInfo.Kind = .voice
     @State private var ollamaReady = false
+    @State private var ollamaModels: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
+            Text(tab == .cleanup ? "Apple Intelligence and Ollama run on this Mac. OpenAI and Anthropic are optional, use your own key, and send only text. SilentType never downloads cleanup models." : "Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
                 .foregroundStyle(.secondary)
             Picker("", selection: $tab) {
                 Text("Voice").tag(ModelInfo.Kind.voice)
@@ -231,7 +232,8 @@ struct ModelsPage: View {
             }
         }
         .task {
-            if let o = OllamaCleanup(settings: engine.settings) { ollamaReady = await o.isReady() }
+            ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
+            ollamaReady = !ollamaModels.isEmpty
         }
     }
 
@@ -248,9 +250,10 @@ struct ModelsPage: View {
         case engine.settings.voiceModel: return true
         case "auto-avsr-vsr": return engine.lipModelReady
         case "my-lip-adapter": return engine.learning.adapterInstalled
-        case "apple-intelligence": return engine.settings.cleanup == .appleIntelligence
-            || (engine.settings.cleanup == .automatic && !ollamaReady && AppleIntelligenceCleanup.isAvailable)
-        case "ollama-qwen3-4b": return engine.settings.cleanup == .ollama || (engine.settings.cleanup == .automatic && ollamaReady)
+        case "apple-intelligence": return [.appleIntelligence, .automatic].contains(engine.settings.cleanup)
+        case "ollama": return engine.settings.cleanup == .ollama
+        case "openai": return engine.settings.cleanup == .openAI
+        case "anthropic": return engine.settings.cleanup == .anthropic
         default: return false
         }
     }
@@ -261,7 +264,9 @@ struct ModelsPage: View {
         case "auto-avsr-vsr": return engine.lipModelReady ? "Installed" : "Not installed"
         case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
-        case "ollama-qwen3-4b": return ollamaReady ? "Running" : "Install Ollama, then run: ollama pull qwen3:4b-instruct"
+        case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
+        case "openai": return Keychain.get(Keychain.openAI) == nil ? "Add your OpenAI key in Settings → Cleanup" : "Key saved in Keychain · model \(engine.settings.openAIModel)"
+        case "anthropic": return Keychain.get(Keychain.anthropic) == nil ? "Add your Anthropic key in Settings → Cleanup" : "Key saved in Keychain · model \(engine.settings.anthropicModel)"
         default: return m.kind == .voice ? "Downloads when chosen" : ""
         }
     }
@@ -270,7 +275,7 @@ struct ModelsPage: View {
         switch m.kind {
         case .voice: return m.id == engine.settings.voiceModel ? nil : { engine.update { $0.voiceModel = m.id } }
         case .cleanup:
-            let target: CleanupEngine = m.id == "apple-intelligence" ? .appleIntelligence : .ollama
+            let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
             return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
         case .lips: return nil
         }
@@ -544,6 +549,7 @@ struct SettingsPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var cameras: [Camera.Device] = []
     @State private var copied: String?
+    @State private var ollamaModels: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -580,17 +586,39 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. On-device only.")
+                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. Apple Intelligence and Ollama stay on this Mac; OpenAI and Anthropic send text only, with your key.")
                 Card {
                     OptionRow(title: "Cleanup engine", help: engine.settings.cleanup.explanation) {
                         Picker("", selection: binding(\.cleanup)) {
                             ForEach(CleanupEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                         }.labelsHidden().frame(width: 190)
                     }
-                    if engine.settings.cleanup != .appleIntelligence && engine.settings.cleanup != .off {
+                    if engine.settings.cleanup == .ollama {
                         Divider()
-                        OptionRow(title: "Ollama model", help: "Runs in the Ollama app on this Mac.") {
-                            TextField("", text: binding(\.ollamaModel)).textFieldStyle(.roundedBorder).frame(width: 190)
+                        OptionRow(title: "Ollama model", help: ollamaModels.isEmpty ? "Ollama isn't running or has no models. SilentType never downloads one." : "Models you already have in Ollama on this Mac.") {
+                            Picker("", selection: binding(\.ollamaModel)) {
+                                ForEach(Array(Set(ollamaModels + [engine.settings.ollamaModel])).sorted(), id: \.self) { Text($0).tag($0) }
+                            }.labelsHidden().frame(width: 220)
+                        }
+                    }
+                    if engine.settings.cleanup == .openAI {
+                        Divider()
+                        OptionRow(title: "OpenAI API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
+                            KeyField(account: Keychain.openAI)
+                        }
+                        Divider()
+                        OptionRow(title: "OpenAI model", help: "Default gpt-6-luna, the fastest and cheapest.") {
+                            TextField("", text: binding(\.openAIModel)).textFieldStyle(.roundedBorder).frame(width: 220)
+                        }
+                    }
+                    if engine.settings.cleanup == .anthropic {
+                        Divider()
+                        OptionRow(title: "Anthropic API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
+                            KeyField(account: Keychain.anthropic)
+                        }
+                        Divider()
+                        OptionRow(title: "Claude model", help: "Default claude-haiku-5-5, the fastest Claude.") {
+                            TextField("", text: binding(\.anthropicModel)).textFieldStyle(.roundedBorder).frame(width: 220)
                         }
                     }
                 }
@@ -629,6 +657,7 @@ struct SettingsPage: View {
             }
         }
         .onAppear { cameras = Camera.devices() }
+        .task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) }
     }
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
@@ -660,4 +689,31 @@ enum AgentSetup {
     static var claudeCode: String { "claude mcp add --scope user silenttype -- \"\(cliPath)\" mcp" }
     static var codex: String { "codex mcp add silenttype -- \"\(cliPath)\" mcp" }
     static var terminal: String { "mkdir -p ~/.local/bin && ln -sf \"\(cliPath)\" ~/.local/bin/silenttype" }
+}
+
+/// A secure field that saves an API key straight to the Keychain.
+struct KeyField: View {
+    let account: String
+    @State private var text = ""
+    @State private var saved = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            SecureField(saved ? "Saved in Keychain" : "Paste key", text: $text)
+                .textFieldStyle(.roundedBorder).frame(width: 170)
+                .onSubmit(save)
+            Button(saved && text.isEmpty ? "Remove" : "Save") {
+                if saved && text.isEmpty { Keychain.set(nil, for: account); saved = false } else { save() }
+            }
+            .buttonStyle(QuietButtonStyle())
+        }
+        .onAppear { saved = Keychain.get(account) != nil }
+    }
+
+    private func save() {
+        guard !text.isEmpty else { return }
+        Keychain.set(text, for: account)
+        text = ""
+        saved = true
+    }
 }
