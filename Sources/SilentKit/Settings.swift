@@ -91,6 +91,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var cameraID: String?
     /// Watch your lips during voice dictation and keep small mouth clips to learn from.
     public var learnLips = true
+    /// Also record AirPods head motion next to each mouth clip (off by default).
+    public var airpodsMotion = false
     /// Read the app and the text around your cursor so cleanup fits what you're writing.
     public var screenContext = true
     public var showPreview = true
@@ -119,6 +121,7 @@ public struct Settings: Codable, Equatable, Sendable {
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
         learnLips = v(.learnLips, d.learnLips)
+        airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
         cleanup = v(.cleanup, d.cleanup)
@@ -168,10 +171,11 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "screenContext", "showPreview", "saveHistory", "launchAtLogin":
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
+            case "airpodsMotion": airpodsMotion = b
             case "screenContext": screenContext = b
             case "showPreview": showPreview = b
             case "saveHistory": saveHistory = b
@@ -184,6 +188,6 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID",
-                                      "learnLips", "screenContext", "showPreview", "cleanup", "ollamaModel",
+                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
 }

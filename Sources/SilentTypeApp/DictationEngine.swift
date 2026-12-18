@@ -34,11 +34,17 @@ final class DictationEngine: ObservableObject {
 
     let camera = Camera()
     private let audio = AudioRecorder()
+    let headMotion = HeadMotion()
     private let speech = SpeechEngine()
     private let hotkey = Hotkey()
     private var reader: LipReader?
     private var clip = ClipBuilder()
     private var recording = false
+    private var handsFree = false
+    private var pressedAt = Date()
+    static let tapThreshold: TimeInterval = 0.35
+    /// Shown wherever the app explains the shortcut.
+    static func shortcutHint(_ key: String) -> String { "Hold \(key) while you talk, or tap it to start and tap again to stop." }
     private var startedAt = Date()
     private var snapshot: ScreenSnapshot?
     private var cameraOn = false
@@ -49,7 +55,7 @@ final class DictationEngine: ObservableObject {
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
         hotkey.onPress = { [weak self] in self?.keyDown() }
         hotkey.onRelease = { [weak self] in self?.keyUp() }
-        hotkey.onCancel = { [weak self] in if self?.settings.shortcutMode == .hold { self?.cancel() } }
+        hotkey.onCancel = { [weak self] in self?.heldCancel() }
         hotkey.onEscape = { [weak self] in self?.cancel() }
         hotkey.onRepaste = { [weak self] in self?.repaste() }
         loadSpeech()
@@ -126,16 +132,29 @@ final class DictationEngine: ObservableObject {
 
     // MARK: Flow
 
+    /// Hold and tap both always work: hold the key while you talk and let go to finish, or tap
+    /// it once to start hands-free and tap again to finish.
     private func keyDown() {
-        if settings.shortcutMode == .tap {
-            recording ? finish() : begin()
-        } else {
-            begin()
+        if recording && handsFree {
+            handsFree = false
+            finish()
+            return
         }
+        pressedAt = Date()
+        begin()
     }
 
     private func keyUp() {
-        if settings.shortcutMode == .hold { finish() }
+        guard recording, !handsFree else { return }
+        if Date().timeIntervalSince(pressedAt) < Self.tapThreshold {
+            handsFree = true      // a quick tap: keep listening until the next tap
+        } else {
+            finish()
+        }
+    }
+
+    private func heldCancel() {
+        if recording && !handsFree { cancel() }
     }
 
     private func begin() {
@@ -167,6 +186,7 @@ final class DictationEngine: ObservableObject {
                 return
             }
         }
+        if settings.airpodsMotion && cameraOn && HeadMotion.authorized { headMotion.start() }
         clip.reset()
         mouth = nil
         faceVisible = false
@@ -179,20 +199,24 @@ final class DictationEngine: ObservableObject {
     }
 
     private func cancel() {
+        handsFree = false
         guard recording else { return }
         recording = false
         levelTimer?.invalidate()
         if cameraOn { camera.stop() }
+        _ = headMotion.stop()
         if settings.inputMode != .silent { _ = audio.stop() }
         phase = .idle
     }
 
     private func finish() {
+        handsFree = false
         guard recording else { return }
         recording = false
         levelTimer?.invalidate()
         level = 0
         if cameraOn { camera.stop() }
+        let motion = headMotion.stop()
         let mode = settings.inputMode
         let samples = mode == .silent ? [] : audio.stop()
         guard Date().timeIntervalSince(startedAt) >= 0.35 else { phase = .idle; return }
@@ -245,6 +269,7 @@ final class DictationEngine: ObservableObject {
             if let stored, faceShare > 0.6, source == .speech {
                 clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
                                         label: RulesCleanup.format(raw[0], style: .verbatim), silent: false)?.id
+                if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
                 if clipCount % 25 == 0 { checkLipReadiness() }
             }

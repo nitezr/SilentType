@@ -113,9 +113,7 @@ struct HomePage: View {
                 HStack(spacing: 12) {
                     Image(systemName: "keyboard").font(.title2).foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(engine.settings.shortcutMode == .hold
-                             ? "Hold **\(engine.settings.dictationKey.label)**, talk, let go."
-                             : "Tap **\(engine.settings.dictationKey.label)** to start, tap again to finish.")
+                        Text("Hold **\(engine.settings.dictationKey.label)** while you talk, or tap it to start and tap again to stop.")
                         Text("⌥⇧V pastes the last dictation again · Esc cancels").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -414,6 +412,13 @@ struct LearningPage: View {
                             .labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
+                    OptionRow(title: "AirPods motion (experimental)", help: "With AirPods in, also record head movement next to each mouth clip (about 1 KB a second, on this Mac). Used later to test whether motion helps reading your lips.") {
+                        Toggle("", isOn: Binding(get: { engine.settings.airpodsMotion }, set: { v in
+                            engine.update { $0.airpodsMotion = v }
+                            if v && !HeadMotion.authorized { engine.headMotion.requestPermission() }
+                        })).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
                     OptionRow(title: "Stored on this Mac", help: "\(ByteCountFormatter.string(fromByteCount: Int64(ClipStore.bytes), countStyle: .file)) in ~/Library/Application Support/SilentType/LipClips") {
                         Button("Delete all lip data", role: .destructive) { confirmDelete = true }.buttonStyle(QuietButtonStyle())
                     }
@@ -551,10 +556,8 @@ struct SettingsPage: View {
                         }.labelsHidden().frame(width: 190)
                     }
                     Divider()
-                    OptionRow(title: "Mode", help: "Hold while you talk, or tap to start and tap again to finish.") {
-                        Picker("", selection: binding(\.shortcutMode)) {
-                            ForEach(ShortcutMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 190)
+                    OptionRow(title: "Hold or tap", help: "Both always work. Hold the key while you talk and let go to finish, or tap once to start hands-free and tap again to stop.") {
+                        Image(systemName: "hand.tap").foregroundStyle(.secondary)
                     }
                 }
             }

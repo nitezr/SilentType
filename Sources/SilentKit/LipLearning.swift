@@ -57,6 +57,12 @@ public enum ClipStore {
         } catch { return nil }
     }
 
+    /// Saves AirPods head motion recorded with a clip as `<id>.motion` (JSON).
+    public static func saveMotion<T: Encodable>(_ samples: [T], for id: String) {
+        guard !samples.isEmpty else { return }
+        try? JSONEncoder().encode(samples).write(to: Store.clipsFolder.appendingPathComponent("\(id).motion"), options: .atomic)
+    }
+
     public static func relabel(_ id: String, to label: String) {
         guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
         clip.label = label

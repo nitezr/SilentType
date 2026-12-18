@@ -49,7 +49,7 @@ struct MenuView: View {
     private var statusLine: String {
         if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
-        return "\(engine.settings.shortcutMode == .hold ? "Hold" : "Tap") \(engine.settings.dictationKey.label) to dictate"
+        return "Hold or tap \(engine.settings.dictationKey.label) to dictate"
     }
 
     private var learningLine: String {
