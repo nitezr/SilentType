@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2A1F5C"/><stop offset="1" stop-color="#0B1020"/></linearGradient>
+<linearGradient id="bars" gradientUnits="userSpaceOnUse" x1="230" y1="0" x2="700" y2="0"><stop offset="0" stop-color="#8B5CFF"/><stop offset="1" stop-color="#FF6FB5"/></linearGradient>
+<radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FF6FB5" stop-opacity=".55"/><stop offset="1" stop-color="#FF6FB5" stop-opacity="0"/></radialGradient>
+<linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".14"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000" flood-opacity=".35"/></filter>
+</defs>
+<g filter="url(#shadow)"><rect x="100" y="100" width="824" height="824" rx="185" fill="url(#bg)"/></g>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sheen)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="184" fill="none" stroke="#fff" stroke-opacity=".08" stroke-width="3"/>
+<rect x="222" y="427.0" width="40" height="170" rx="20" fill="url(#bars)" opacity="1.00"/>
+<rect x="284" y="372.0" width="40" height="280" rx="20" fill="url(#bars)"/>
+<rect x="346" y="332.0" width="40" height="360" rx="20" fill="url(#bars)"/>
+<rect x="408" y="372.0" width="40" height="280" rx="20" fill="url(#bars)"/>
+<rect x="470" y="417.0" width="40" height="190" rx="20" fill="url(#bars)"/>
+<rect x="532" y="457.0" width="40" height="110" rx="20" fill="url(#bars)"/>
+<rect x="594" y="486.0" width="40" height="52" rx="20" fill="url(#bars)"/>
+<circle cx="676" cy="512" r="13.0" fill="url(#bars)"/>
+<ellipse cx="762" cy="512" rx="120" ry="200" fill="url(#glow)"/>
+<rect x="740" y="362" width="44" height="300" rx="22" fill="#fff"/>
+</svg>
