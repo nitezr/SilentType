@@ -21,6 +21,7 @@
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
+- **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
 - **Per-app modes.** Pick a writing style and an AI prompt for each app: casual in chat, a polished email in Mail, exact in code.
@@ -42,7 +43,7 @@ flowchart LR
     K --> C["Camera"]
     A --> S["Parakeet v3<br/>(speech, on-device)"]
     C --> M["Mouth clip<br/>(Apple Vision)"]
-    S --> P["Cleanup<br/>Apple Intelligence · Ollama · OpenAI · Anthropic"]
+    S --> P["Cleanup<br/>Apple Intelligence · S1-mini · Ollama · OpenAI · Anthropic"]
     X["Screen context + vocabulary"] --> P
     P --> T["Typed at your cursor"]
     S -. "label" .-> D["Lip learning<br/>(clips on this Mac)"]
@@ -57,10 +58,12 @@ flowchart LR
 
 | Model | Job | Runs on |
 |---|---|---|
-| **Parakeet TDT v3** (default) | Speech to text, 25 languages | Neural Engine |
+| **Apple SpeechTranscriber** (default) | Speech to text, built into macOS, no download | On device |
+| **Parakeet Ultra / TDT v3** | Speech to text, 25 languages (optional download) | Neural Engine |
 | **Parakeet TDT v2** | Speech to text, English | Neural Engine |
-| **Auto-AVSR VSR** | Lip reading | Core ML |
+| **Auto-AVSR VSR** | Lip reading (optional 220 MB download) | Core ML |
 | **Apple Intelligence** (default) | Cleanup | On device, built into macOS 26 |
+| **S1-mini** by Superwhisper | Cleanup (optional 484 MB download) | On device, built in via llama.cpp |
 | **Ollama** | Cleanup | On device, any model you already have installed |
 | **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, text only |
 | **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, text only |
@@ -141,7 +144,8 @@ SilentType's code is its own. Thanks to these projects for showing the way.
 ## Model credits
 
 - Parakeet TDT v2 and v3 by NVIDIA, CC-BY-4.0. Parakeet Ultra, Core ML build by FluidInference, CC-BY-4.0.
-- Cleanup can use "S1-mini" by "Superwhisper" through Ollama (Apache-2.0 with a naming term; see its [LICENSE](https://huggingface.co/superwhisper/s1-mini/blob/main/LICENSE) and [NOTICE](https://huggingface.co/superwhisper/s1-mini/blob/main/NOTICE)). SilentType does not ship it; it is pulled into your Ollama only when you click Download.
+- Cleanup can use "S1-mini" by "Superwhisper" (Apache-2.0 with a naming term; see its [LICENSE](https://huggingface.co/superwhisper/s1-mini/blob/main/LICENSE) and [NOTICE](https://huggingface.co/superwhisper/s1-mini/blob/main/NOTICE)). SilentType does not ship it; it downloads from Hugging Face only when you click Download, and runs inside the app.
+- Built-in models run on [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT).
 - Speech runs through [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0).
 - Lip reading starts from Auto-AVSR (research use only, see MODEL_LICENSE.md).
 

@@ -24,12 +24,12 @@ enum LipModelPackage {
 
     /// Downloads, verifies and installs the model. `progress` gets 0...1.
     static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
-        let relay = ProgressRelay(progress)
+        let relay = ModelFetch.ProgressRelay(progress, expectedBytes: Int64(sizeMB) * 1_000_000)
         let session = URLSession(configuration: .default, delegate: relay, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let (file, response) = try await session.download(from: url)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw Failure.http(http.statusCode) }
-        guard try digest(of: file) == sha256 else { throw Failure.checksum }
+        guard try ModelFetch.digest(of: file) == sha256 else { throw Failure.checksum }
 
         let fm = FileManager.default
         let staging = fm.temporaryDirectory.appendingPathComponent("silenttype-lip-\(UUID().uuidString)")
@@ -55,8 +55,11 @@ enum LipModelPackage {
     static func remove() {
         for item in items { try? FileManager.default.removeItem(at: Store.modelsFolder.appendingPathComponent(item)) }
     }
+}
 
-    private static func digest(of file: URL) throws -> String {
+/// Shared download helpers: progress reporting and SHA-256 checks.
+enum ModelFetch {
+    static func digest(of file: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var hasher = SHA256()
@@ -64,14 +67,30 @@ enum LipModelPackage {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private final class ProgressRelay: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    final class ProgressRelay: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
         let report: @Sendable (Double) -> Void
-        init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
+        let expected: Int64
+        init(_ report: @escaping @Sendable (Double) -> Void, expectedBytes: Int64) { self.report = report; expected = expectedBytes }
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
-                        totalBytesWritten written: Int64, totalBytesExpectedToWrite expected: Int64) {
-            let total = expected > 0 ? Double(expected) : Double(LipModelPackage.sizeMB) * 1_000_000
-            report(min(0.99, Double(written) / total))
+                        totalBytesWritten written: Int64, totalBytesExpectedToWrite total: Int64) {
+            report(min(0.99, Double(written) / Double(total > 0 ? total : expected)))
         }
         func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    }
+
+    /// Downloads one file, checks it and moves it into place.
+    static func file(from url: URL, sha256: String, expectedBytes: Int64, to target: URL,
+                     progress: @escaping @Sendable (Double) -> Void) async throws {
+        let relay = ProgressRelay(progress, expectedBytes: expectedBytes)
+        let session = URLSession(configuration: .default, delegate: relay, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (file, response) = try await session.download(from: url)
+        defer { try? FileManager.default.removeItem(at: file) }
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 { throw LipModelPackage.Failure.http(http.statusCode) }
+        guard try digest(of: file) == sha256 else { throw LipModelPackage.Failure.checksum }
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: target)
+        try FileManager.default.moveItem(at: file, to: target)
+        progress(1)
     }
 }

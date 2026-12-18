@@ -31,6 +31,13 @@ cp "$BIN/silenttype" "$APP/Contents/Helpers/silenttype"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
+# llama.cpp runs built-in cleanup models. Ship only the Apple silicon slice to keep the app small.
+mkdir -p "$APP/Contents/Frameworks"
+cp -R "$BIN/llama.framework" "$APP/Contents/Frameworks/"
+LLAMA_BIN="$APP/Contents/Frameworks/llama.framework/Versions/A/llama"
+if lipo -info "$LLAMA_BIN" | grep -q x86_64; then lipo -thin arm64 "$LLAMA_BIN" -output "$LLAMA_BIN.thin" && mv "$LLAMA_BIN.thin" "$LLAMA_BIN"; fi
+install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/SilentType" 2>/dev/null || true
+
 # No models ship inside the app: every model downloads only when the user clicks Download.
 # For development, scripts/install-lip-model.sh puts a local lip model where the app looks.
 
@@ -40,6 +47,7 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 SIGN_ID="${SILENTTYPE_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
 SIGN_ID="${SIGN_ID:--}"
 echo "Signing with: $SIGN_ID"
+codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$APP/Contents/Frameworks/llama.framework"
 codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$APP/Contents/Helpers/silenttype"
 codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" --entitlements Resources/SilentType.entitlements "$APP"
 echo "Built $APP ($(du -sh "$APP" | cut -f1))"

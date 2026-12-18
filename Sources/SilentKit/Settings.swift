@@ -183,12 +183,13 @@ public enum InputMode: String, Codable, CaseIterable, Sendable {
 
 /// Which on-device model tidies the text. Nothing ever leaves this Mac.
 public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
-    case automatic, appleIntelligence, ollama, openAI, anthropic, off
+    case automatic, appleIntelligence, s1Mini, ollama, openAI, anthropic, off
 
     public var label: String {
         switch self {
         case .automatic: return "Automatic"
         case .appleIntelligence: return "Apple Intelligence"
+        case .s1Mini: return "S1-mini (built in)"
         case .ollama: return "Ollama (local)"
         case .openAI: return "OpenAI (cloud, your key)"
         case .anthropic: return "Anthropic (cloud, your key)"
@@ -198,8 +199,9 @@ public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .automatic: return "Apple Intelligence first, then Ollama if Apple can't. Never uses the cloud."
+        case .automatic: return "Apple Intelligence first, then S1-mini or Ollama if Apple can't. Never uses the cloud."
         case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
+        case .s1Mini: return "Superwhisper's tiny cleanup model, running inside SilentType. Downloads once (484 MB) when you click Download."
         case .ollama: return "Any model you have in Ollama on this Mac. SilentType only downloads one when you click Download."
         case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
         case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."

@@ -16,8 +16,6 @@ struct ModelsPage: View {
     @State private var editingKey: String?
     @State private var removing: ModelInfo?
     @State private var copiedCommand = false
-    @State private var pull: OllamaPull.Progress?
-    @State private var pullError: String?
     @StateObject private var downloads = VoiceDownloads()
 
     var body: some View {
@@ -259,26 +257,21 @@ struct ModelsPage: View {
                 .frame(width: 160, alignment: .leading)
                 menu(m).frame(width: 28)
             }
-            if m.id == "s1-mini", S1Mini.installed(in: ollamaModels) == nil {
+            if m.id == "s1-mini", !engine.s1Downloaded {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let p = pull {
+                    if let p = engine.s1Download {
                         HStack(spacing: 10) {
-                            if let f = p.fraction { ProgressView(value: f).frame(width: 220) } else { ProgressView().controlSize(.small) }
-                            Text(p.fraction.map { "\(Int($0 * 100))%" } ?? p.status.capitalized)
-                                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            ProgressView(value: p).frame(width: 220)
+                            Text("\(Int(p * Double(m.downloadMB))) of \(m.downloadMB) MB")
+                                .font(.callout.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                         }
                     } else {
-                        Text("Not downloaded yet. Click Download and it installs into Ollama on this Mac (484 MB).")
+                        Text("Runs inside SilentType, no Ollama needed. Downloads once, 484 MB.")
                             .font(.callout).foregroundStyle(.secondary)
-                        HStack(spacing: 10) {
-                            Button { startS1Pull() } label: { Label("Download", systemImage: "arrow.down.circle") }
-                                .buttonStyle(.borderedProminent)
-                            if pullError != nil {
-                                Link("Get Ollama", destination: URL(string: "https://ollama.com/download")!)
-                            }
-                        }
+                        Button { engine.downloadS1() } label: { Label("Download", systemImage: "arrow.down.circle") }
+                            .buttonStyle(.borderedProminent)
                     }
-                    if let e = pullError {
+                    if let e = engine.s1DownloadError {
                         Text(e).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -305,7 +298,7 @@ struct ModelsPage: View {
             let others = ollamaModels.filter { !S1Mini.matches($0) }
             if S1Mini.matches(engine.settings.ollamaModel) || !others.contains(engine.settings.ollamaModel) { return others.first ?? "No models installed" }
             return engine.settings.ollamaModel
-        case "s1-mini": return S1Mini.installed(in: ollamaModels) ?? "Runs in Ollama · 484 MB · English"
+        case "s1-mini": return engine.s1Downloaded ? "Built in · English" : "Built in · 484 MB · English"
         case "openai": return engine.settings.openAIModel
         case "anthropic": return engine.settings.anthropicModel
         default: return m.bestFor
@@ -317,7 +310,7 @@ struct ModelsPage: View {
         switch m.id {
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? ("Ready", Theme.green) : ("Turned off in macOS", .orange)
         case "ollama": return ollamaModels.contains(where: { !S1Mini.matches($0) }) ? ("Running", Theme.green) : ("Not running", .orange)
-        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil ? ("Installed", Theme.green) : ("Not installed", .secondary)
+        case "s1-mini": return engine.s1Downloaded ? ("Downloaded", Theme.green) : ("Not downloaded", .secondary)
         default:
             guard let account = account(m) else { return ("", .clear) }
             return keys.contains(account) ? ("Key saved", Theme.green) : ("No key", .secondary)
@@ -336,9 +329,11 @@ struct ModelsPage: View {
                 Button("Refresh models") { Task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) } }
             }
             if m.id == "s1-mini" {
-                if S1Mini.installed(in: ollamaModels) == nil { Button("Download") { startS1Pull() }.disabled(pull != nil) }
-                Button("Copy Terminal command") { copy(S1Mini.pullCommand) }
-                Button("Refresh") { Task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) } }
+                if engine.s1Downloaded {
+                    Button("Remove download", role: .destructive) { engine.removeS1() }
+                } else {
+                    Button("Download") { engine.downloadS1() }.disabled(engine.s1Download != nil)
+                }
             }
             if let account = account(m), keys.contains(account) {
                 Button("Change key…") { editingKey = m.id }
@@ -359,7 +354,7 @@ struct ModelsPage: View {
         switch m.id {
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable
         case "ollama": return ollamaModels.contains(where: { !S1Mini.matches($0) })
-        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil
+        case "s1-mini": return engine.s1Downloaded
         default: return account(m).map(keys.contains) ?? false
         }
     }
@@ -367,14 +362,14 @@ struct ModelsPage: View {
     private func test(_ m: ModelInfo) {
         var settings = engine.settings
         switch m.id {
-        case "s1-mini": settings.ollamaModel = S1Mini.installed(in: ollamaModels) ?? settings.ollamaModel
         case "ollama": if S1Mini.matches(settings.ollamaModel) { settings.ollamaModel = detail(m) }
         default: break
         }
         let service: CleanupService?
         switch m.id {
         case "apple-intelligence": service = AppleIntelligenceCleanup()
-        case "ollama", "s1-mini": service = OllamaCleanup(settings: settings)
+        case "s1-mini": service = BuiltInS1Cleanup()
+        case "ollama": service = OllamaCleanup(settings: settings)
         case "openai": service = OpenAICleanup(settings: settings)
         case "anthropic": service = AnthropicCleanup(settings: settings)
         default: service = nil
@@ -418,12 +413,13 @@ struct ModelsPage: View {
             switch s.cleanup {
             case .appleIntelligence, .automatic: return true
             case .ollama: return !ollamaOK
+            case .s1Mini: return !engine.s1Downloaded
             case .openAI: return !keys.contains(Keychain.openAI)
             case .anthropic: return !keys.contains(Keychain.anthropic)
             default: return false
             }
         case "ollama": return s.cleanup == .ollama && ollamaOK && !S1Mini.matches(s.ollamaModel)
-        case "s1-mini": return s.cleanup == .ollama && ollamaOK && S1Mini.matches(s.ollamaModel)
+        case "s1-mini": return s.cleanup == .s1Mini && engine.s1Downloaded
         case "openai": return s.cleanup == .openAI && keys.contains(Keychain.openAI)
         case "anthropic": return s.cleanup == .anthropic && keys.contains(Keychain.anthropic)
         default: return false
@@ -440,8 +436,7 @@ struct ModelsPage: View {
             guard ollamaModels.contains(name) else { return nil }
             return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = name } }
         case "s1-mini":
-            guard let tag = S1Mini.installed(in: ollamaModels) else { return nil }
-            return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = tag } }
+            return engine.s1Downloaded ? { engine.update { $0.cleanup = .s1Mini } } : nil
         case "openai":
             return keys.contains(Keychain.openAI) ? { engine.update { $0.cleanup = .openAI } } : nil
         case "anthropic":
@@ -449,24 +444,6 @@ struct ModelsPage: View {
         default:
             guard m.kind == .voice, downloads.installed.contains(m.id) else { return nil }
             return { engine.update { $0.voiceModel = m.id } }
-        }
-    }
-
-    private func startS1Pull() {
-        guard pull == nil else { return }
-        pullError = nil
-        pull = .init(status: "starting", fraction: nil)
-        let settings = engine.settings
-        Task {
-            do {
-                try await OllamaPull.pull(OllamaPull.s1Model, settings: settings) { p in
-                    Task { @MainActor in pull = p }
-                }
-                ollamaModels = await OllamaCleanup.installedModels(settings: settings)
-            } catch {
-                pullError = error.localizedDescription
-            }
-            pull = nil
         }
     }
 

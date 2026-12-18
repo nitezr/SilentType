@@ -28,6 +28,10 @@ final class DictationEngine: ObservableObject {
     /// 0...1 while the lip model downloads; nil otherwise.
     @Published private(set) var lipDownload: Double?
     @Published private(set) var lipDownloadError: String?
+    /// 0...1 while built-in S1-mini downloads; nil otherwise.
+    @Published private(set) var s1Download: Double?
+    @Published private(set) var s1DownloadError: String?
+    @Published private(set) var s1Downloaded = S1Mini.isDownloaded
     @Published private(set) var lastEngine: String?
     /// Shown in the pill after typing when cleanup failed or fell back.
     @Published private(set) var cleanupNote: String?
@@ -165,6 +169,32 @@ final class DictationEngine: ObservableObject {
                 lipDownloadError = error.localizedDescription
             }
         }
+    }
+
+    /// Downloads S1-mini into SilentType itself (no Ollama). Only from a button press.
+    func downloadS1() {
+        guard s1Download == nil else { return }
+        s1DownloadError = nil
+        s1Download = 0
+        Task {
+            do {
+                try await ModelFetch.file(from: S1Mini.downloadURL, sha256: S1Mini.sha256, expectedBytes: S1Mini.bytes, to: S1Mini.file) { p in
+                    Task { @MainActor in if self.s1Download != nil { self.s1Download = max(self.s1Download ?? 0, p) } }
+                }
+                s1Download = nil
+                s1Downloaded = true
+                update { $0.cleanup = .s1Mini }
+            } catch {
+                s1Download = nil
+                s1DownloadError = error.localizedDescription
+            }
+        }
+    }
+
+    func removeS1() {
+        try? FileManager.default.removeItem(at: S1Mini.file)
+        s1Downloaded = false
+        if settings.cleanup == .s1Mini { update { $0.cleanup = .automatic } }
     }
 
     func removeLipModel() {

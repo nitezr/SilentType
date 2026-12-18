@@ -238,7 +238,7 @@ public struct OllamaCleanup: CleanupService {
 
 // MARK: - S1-mini by Superwhisper
 
-/// "S1-mini" by "Superwhisper": a 0.6B transcript normalizer, run through Ollama.
+/// "S1-mini" by "Superwhisper": a 0.6B transcript normalizer. Runs built in (llama.cpp) or through Ollama.
 /// It is not a chat model: it needs this exact system prompt and a control line, or it garbles the text.
 public enum S1Mini {
     /// Terminal fallback. The app can also pull it via Ollama's API when the user clicks Download.
@@ -271,6 +271,50 @@ public enum S1Mini {
 
     /// About 1.3 x the input tokens plus a margin, as the model card advises.
     static func tokenLimit(_ text: String) -> Int { max(64, Int(Double(text.count) / 4.0 * 1.3) + 32) }
+}
+
+// MARK: - Built-in models (llama.cpp inside the app)
+
+/// The app plugs its llama.cpp runner in here at launch, so SilentKit (and the command-line
+/// tool, which has no runner) doesn't link llama.cpp itself.
+public final class LocalLLM: @unchecked Sendable {
+    public static let shared = LocalLLM()
+    public typealias Generate = @Sendable (_ model: URL, _ system: String, _ user: String, _ maxTokens: Int) async throws -> String
+    private let lock = NSLock()
+    private var _generate: Generate?
+    public var generate: Generate? {
+        get { lock.lock(); defer { lock.unlock() }; return _generate }
+        set { lock.lock(); _generate = newValue; lock.unlock() }
+    }
+}
+
+extension S1Mini {
+    /// Where the built-in copy lives once the user clicks Download.
+    public static var file: URL { Store.modelsFolder.appendingPathComponent("s1-mini-q4_k_m.gguf") }
+    public static var isDownloaded: Bool { FileManager.default.fileExists(atPath: file.path) }
+    public static let downloadURL = URL(string: "https://huggingface.co/superwhisper/s1-mini-GGUF/resolve/main/s1-mini-q4_k_m.gguf")!
+    public static let sha256 = "3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634"
+    public static let bytes: Int64 = 484_219_808
+}
+
+/// S1-mini running inside SilentType. No Ollama needed.
+public struct BuiltInS1Cleanup: CleanupService {
+    public let name = "S1-mini"
+    let generate: LocalLLM.Generate
+
+    /// Nil until the model is downloaded and the app's runner is installed.
+    public init?() {
+        guard S1Mini.isDownloaded, let g = LocalLLM.shared.generate else { return nil }
+        generate = g
+    }
+
+    public func clean(_ request: CleanupRequest) async throws -> String {
+        let text = request.candidates.first ?? ""
+        let reply = try await generate(S1Mini.file, S1Mini.system, S1Mini.controlLine(request) + "\n" + text, S1Mini.tokenLimit(text))
+        let tidy = CleanupPrompt.tidy(reply)
+        guard !tidy.isEmpty else { throw CleanupError.badReply(name) }
+        return tidy
+    }
 }
 
 // MARK: - Apple Intelligence
@@ -403,11 +447,12 @@ public enum Cleanup {
         case .off: return []
         case .appleIntelligence: return [AppleIntelligenceCleanup()]
         case .ollama: return (ollama.map { [$0] } ?? []) + apple
+        case .s1Mini: return (BuiltInS1Cleanup().map { [$0] as [CleanupService] } ?? []) + apple
         case .openAI: return (OpenAICleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .anthropic: return (AnthropicCleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .automatic:
-            // Apple Intelligence first, then Ollama. Never the cloud.
-            return apple + (ollama.map { [$0] } ?? [])
+            // Apple Intelligence first, then built-in S1-mini, then Ollama. Never the cloud.
+            return apple + (BuiltInS1Cleanup().map { [$0] as [CleanupService] } ?? []) + (ollama.map { [$0] } ?? [])
         }
     }
 }

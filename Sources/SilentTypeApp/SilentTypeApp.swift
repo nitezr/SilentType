@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     enum Screen { case welcome, main }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        LlamaRunner.install()
         overlay = Overlay(engine: engine)
         setUpStatusItem()
         engine.activate()
