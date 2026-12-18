@@ -135,6 +135,7 @@ final class DictationEngine: ObservableObject {
             return
         }
         phase = .reading
+        Self.saveDebugStrip(clip.crops)
         let reader = self.reader!
         let settings = self.settings
         let app = NSWorkspace.shared.frontmostApplication?.localizedName
@@ -180,6 +181,26 @@ final class DictationEngine: ObservableObject {
         guard let crop else { return }
         clip.add(crop)
         mouth = Self.image(crop)
+    }
+
+    /// When a file named `debug` exists in the data folder, saves the last dictation's mouth crops
+    /// as one PNG strip (debug-last.png) so tracking problems can be seen.
+    static func saveDebugStrip(_ crops: [MouthCrop]) {
+        let folder = Store.folder
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("debug").path), !crops.isEmpty else { return }
+        let side = MouthCrop.side, step = max(1, crops.count / 16)
+        let picked = stride(from: 0, to: crops.count, by: step).prefix(16).map { crops[$0] }
+        let width = side * picked.count
+        var strip = [UInt8](repeating: 0, count: width * side)
+        for (i, crop) in picked.enumerated() {
+            for y in 0..<side { for x in 0..<side { strip[y * width + i * side + x] = crop.pixels[y * side + x] } }
+        }
+        guard let provider = CGDataProvider(data: Data(strip) as CFData),
+              let image = CGImage(width: width, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: folder.appendingPathComponent("debug-last.png"))
     }
 
     static func image(_ crop: MouthCrop) -> CGImage? {

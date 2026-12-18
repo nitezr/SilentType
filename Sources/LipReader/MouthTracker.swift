@@ -43,8 +43,11 @@ public final class MouthTracker: @unchecked Sendable {
               let lips = landmarks.outerLips else { return nil }
 
         let size = CGSize(width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-        let l = Self.mean(leftEye.pointsInImage(imageSize: size))
-        let r = Self.mean(rightEye.pointsInImage(imageSize: size))
+        // Order the eyes by position in the image, not by Vision's naming, so the crop can never
+        // end up upside down.
+        let a = Self.mean(leftEye.pointsInImage(imageSize: size))
+        let b = Self.mean(rightEye.pointsInImage(imageSize: size))
+        let (l, r) = a.x <= b.x ? (a, b) : (b, a)
         let lipPoints = lips.pointsInImage(imageSize: size)
         let mouth = Self.mean(lipPoints)
         let eyes = hypot(r.x - l.x, r.y - l.y)
