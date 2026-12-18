@@ -1,3 +1,9 @@
+# SilentType
+
+Nitesh's personal silent dictation app, based on Lipflow (below). See [SILENTTYPE.md](SILENTTYPE.md) for what this fork changes and the roadmap.
+
+---
+
 # Lipflow
 
 **Wispr Flow for your lips.** Hold a key, silently mouth what you want to say, let go, and the
