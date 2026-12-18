@@ -1,4 +1,4 @@
-# SilentDictation
+# SilentType
 
 Nitesh's personal silent dictation app, based on [Lipflow](https://github.com/amywork777/lipflow)
 (MIT). Mouth words at the webcam, the text is pasted at your cursor.
