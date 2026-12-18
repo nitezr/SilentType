@@ -38,12 +38,7 @@ struct VocabularyView: View {
                 Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 180)
                 Spacer(minLength: 16)
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12))
-                    TextField("Search", text: $filter).textFieldStyle(.plain)
-                }
-                .padding(.horizontal, 8).frame(width: 170, height: 24)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                SearchField(text: $filter).frame(width: 180)
                 Menu {
                     Button("Bulk add…") { showImport = true }
                     Divider()

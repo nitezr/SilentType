@@ -31,6 +31,11 @@ final class DictationEngine: ObservableObject {
     @Published var settings = SilentKit.Settings.load()
     @Published private(set) var learning = Learning.load()
     @Published private(set) var checkingLips = false
+    /// Your words so far, shown in the pill while you talk.
+    @Published private(set) var draft = ""
+    @Published private(set) var stats = UsageStats.load()
+    private var draftTask: Task<Void, Never>?
+    private var framesSeen = 0
 
     let camera = Camera()
     private let audio = AudioRecorder()
@@ -67,6 +72,7 @@ final class DictationEngine: ObservableObject {
     var currentVoiceModel: ModelInfo? { ModelCatalog.voice.first { $0.id == settings.voiceModel } }
 
     func activate() {
+        LoginItem.apply(settings.launchAtLogin)
         hotkey.key = settings.dictationKey
         if !hotkey.isRunning { hotkey.start() }
         objectWillChange.send()
@@ -74,8 +80,10 @@ final class DictationEngine: ObservableObject {
 
     func update(_ change: (inout SilentKit.Settings) -> Void) {
         let oldModel = settings.voiceModel
+        let oldLogin = settings.launchAtLogin
         change(&settings)
         try? settings.save()
+        if settings.launchAtLogin != oldLogin { LoginItem.apply(settings.launchAtLogin) }
         hotkey.key = settings.dictationKey
         if settings.voiceModel != oldModel { loadSpeech() }
     }
@@ -180,7 +188,7 @@ final class DictationEngine: ObservableObject {
             return
         }
         if mode != .silent {
-            do { try audio.start() } catch {
+            do { try audio.start(deviceUID: settings.micUID) } catch {
                 if cameraOn { camera.stop() }
                 show(.problem(error.localizedDescription))
                 return
@@ -188,20 +196,47 @@ final class DictationEngine: ObservableObject {
         }
         if settings.airpodsMotion && cameraOn && HeadMotion.authorized { headMotion.start() }
         clip.reset()
+        framesSeen = 0
         mouth = nil
         faceVisible = false
+        draft = ""
         recording = true
         startedAt = Date()
         phase = .listening
+        if settings.playSounds { Chime.start() }
+        if settings.liveDraft && mode != .silent { startDraft() }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.level = self?.audio.level ?? 0 }
         }
+    }
+
+    /// Re-reads what you've said about once a second while you talk. Parakeet is fast enough
+    /// that this costs little, and the final text is still made from the whole recording.
+    private func startDraft() {
+        draftTask?.cancel()
+        let audio = self.audio, speech = self.speech
+        draftTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard !Task.isCancelled else { return }
+                let samples = audio.snapshot()
+                guard samples.count > 8_000, let text = try? await speech.transcribe(samples), !Task.isCancelled else { continue }
+                await MainActor.run { if self?.recording == true { self?.draft = text } }
+            }
+        }
+    }
+
+    private func stopDraft() {
+        draftTask?.cancel()
+        draftTask = nil
+        draft = ""
     }
 
     private func cancel() {
         handsFree = false
         guard recording else { return }
         recording = false
+        stopDraft()
         levelTimer?.invalidate()
         if cameraOn { camera.stop() }
         _ = headMotion.stop()
@@ -213,6 +248,9 @@ final class DictationEngine: ObservableObject {
         handsFree = false
         guard recording else { return }
         recording = false
+        stopDraft()
+        if settings.playSounds { Chime.stop() }
+        let spoken = Date().timeIntervalSince(startedAt)
         levelTimer?.invalidate()
         level = 0
         if cameraOn { camera.stop() }
@@ -224,7 +262,8 @@ final class DictationEngine: ObservableObject {
         let crops = clip
         let lipClip = cameraOn && crops.crops.count >= 8 ? crops.build() : nil
         let stored = settings.learnLips && mode != .silent && cameraOn ? crops.resampledFrames() : nil
-        let faceShare = Double(crops.crops.count) / max(1, Date().timeIntervalSince(startedAt) * 30)
+        // Share of camera frames where the mouth was found (the camera may run below 30 fps).
+        let faceShare = Double(crops.crops.count) / Double(max(1, framesSeen))
         if mode == .silent && lipClip == nil {
             show(.problem("I couldn't see your mouth. Face the camera in good light."))
             return
@@ -259,12 +298,14 @@ final class DictationEngine: ObservableObject {
             let style = OutputRules.style(for: snapshot?.bundleID, settings: settings)
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot)
             let cleaned = await Cleanup.run(request, settings: settings)
-            let text = style == .verbatim ? cleaned.text : vocabulary.apply(to: cleaned.text, lips: source == .lips)
+            let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
             if !Typer.type(text) {
                 show(.problem("Copied. Press ⌘V to paste. Allow Accessibility for SilentType to paste automatically."))
             }
+            UsageStats.record(text: text, seconds: spoken)
+            stats = UsageStats.load()
 
             // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
             var clipID: String?
@@ -333,6 +374,24 @@ final class DictationEngine: ObservableObject {
         learning = Learning.load()
     }
 
+    /// Transcribes a saved recording on this Mac. Returns the text, tidied with your settings.
+    func transcribe(file url: URL) async throws -> String {
+        guard speechReady else { throw SpeechError.notReady }
+        let samples = try await Task.detached(priority: .userInitiated) { try AudioRecorder.load(url) }.value
+        let raw = try await speech.transcribe(samples)
+        guard !raw.isEmpty else { return "" }
+        let vocabulary = Vocabulary.load()
+        return SpokenFormatting.apply(vocabulary.apply(to: raw, lips: false))
+    }
+
+    func copyLast() {
+        guard let text = last?.text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func refreshStats() { stats = UsageStats.load() }
+
     private func repaste() {
         guard let text = last?.text, !recording else { return }
         if !Typer.type(text) {
@@ -364,6 +423,7 @@ final class DictationEngine: ObservableObject {
 
     private func receive(_ crop: MouthCrop?) {
         guard recording else { return }
+        framesSeen += 1
         faceVisible = crop != nil
         guard let crop else { return }
         clip.add(crop)

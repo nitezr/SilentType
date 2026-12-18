@@ -93,6 +93,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var voiceModel = "parakeet-tdt-v3"
     /// AVCaptureDevice unique ID; nil picks the Mac's built-in camera.
     public var cameraID: String?
+    /// Core Audio UID of the chosen microphone; nil follows the system default.
+    public var micUID: String?
+    public var playSounds = true
+    /// Shows your words in the pill while you talk.
+    public var liveDraft = true
     /// Watch your lips during voice dictation and keep small mouth clips to learn from.
     public var learnLips = true
     /// Also record AirPods head motion next to each mouth clip (off by default).
@@ -126,6 +131,9 @@ public struct Settings: Codable, Equatable, Sendable {
         inputMode = v(.inputMode, d.inputMode)
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
+        micUID = try? c.decode(String.self, forKey: .micUID)
+        playSounds = v(.playSounds, d.playSounds)
+        liveDraft = v(.liveDraft, d.liveDraft)
         learnLips = v(.learnLips, d.learnLips)
         airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
         screenContext = v(.screenContext, d.screenContext)
@@ -171,6 +179,7 @@ public struct Settings: Codable, Equatable, Sendable {
             }
             voiceModel = value
         case "cameraID": cameraID = value.isEmpty || value == "auto" ? nil : value
+        case "micUID": micUID = value.isEmpty || value == "auto" ? nil : value
         case "ollamaModel": ollamaModel = value
         case "openAIModel": openAIModel = value
         case "anthropicModel": anthropicModel = value
@@ -181,7 +190,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin":
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
@@ -189,6 +198,8 @@ public struct Settings: Codable, Equatable, Sendable {
             case "screenContext": screenContext = b
             case "showPreview": showPreview = b
             case "saveHistory": saveHistory = b
+            case "playSounds": playSounds = b
+            case "liveDraft": liveDraft = b
             default: launchAtLogin = b
             }
         default:
@@ -197,7 +208,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID",
+    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
 }

@@ -63,6 +63,19 @@ public enum History {
         write(all)
     }
 
+    public static func delete(date: Date) {
+        var all = recent(limit: keep)
+        all.removeAll { abs($0.date.timeIntervalSince(date)) < 0.001 }
+        write(all)
+    }
+
+    /// Plain text, newest first, for saving or sharing.
+    public static func exportText() -> String {
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .short
+        return recent(limit: keep).reversed().map { "[\(f.string(from: $0.date))\($0.app.map { " · " + $0 } ?? "")]\n\($0.text)" }
+            .joined(separator: "\n\n")
+    }
+
     public static func clear() { try? FileManager.default.removeItem(at: Store.historyFile) }
 
     static func write(_ all: [Dictation]) {

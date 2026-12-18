@@ -95,6 +95,8 @@ struct HomePage: View {
     let go: (MainWindow.Page) -> Void
     @State private var fix = ""
     @State private var search = ""
+    @State private var showFile = false
+    @State private var historyVersion = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -107,6 +109,8 @@ struct HomePage: View {
                     Button("See lip learning") { go(.learning) }.buttonStyle(QuietButtonStyle())
                 }
             }
+
+            StatsStrip(stats: engine.stats, transcribe: { showFile = true })
 
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "How you dictate", detail: engine.settings.inputMode.explanation)
@@ -147,8 +151,13 @@ struct HomePage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "History", detail: "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy.")
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click to copy, right-click for more." : "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy, right-click for more.")
+                HStack(spacing: 10) {
+                    SearchField(text: $search).frame(maxWidth: 260)
+                    Spacer()
+                    Button("Export…", action: exportHistory).buttonStyle(.bordered)
+                }
+                let _ = historyVersion
                 let items = History.recent(limit: 200).reversed().filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
                 if items.isEmpty {
                     Text("Nothing yet. Your dictations will show up here.").foregroundStyle(.secondary)
@@ -167,10 +176,31 @@ struct HomePage: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Copy") { copy(d.text) }
+                        Button("Copy original") { copy(d.raw.first ?? d.text) }
+                        Divider()
+                        Button("Delete", role: .destructive) { History.delete(date: d.date); historyVersion += 1 }
+                    }
                     Divider()
                 }
             }
         }
+        .sheet(isPresented: $showFile) { FileTranscribeSheet(engine: engine) }
+        .onAppear { engine.refreshStats() }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "SilentType history.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? History.exportText().write(to: url, atomically: true, encoding: .utf8)
     }
 
     private var headline: String {
@@ -545,6 +575,22 @@ struct WritingPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Spoken commands", detail: "Say these while you dictate. They work in every mode.")
+                Card {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(SpokenFormatting.commands.enumerated()), id: \.offset) { i, c in
+                            if i > 0 { Divider().padding(.vertical, 8) }
+                            HStack {
+                                Text("“\(c.say)”").font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Text(c.does).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Style per app", detail: "How text is tidied in each app. Chat is casual, email is formal, code stays exact.")
                 Card {
                     VStack(spacing: 0) {
@@ -603,6 +649,7 @@ struct WritingPage: View {
 struct SettingsPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var cameras: [Camera.Device] = []
+    @State private var mics: [AudioDevices.Input] = []
     @State private var copied: String?
     @State private var ollamaModels: [String] = []
 
@@ -619,6 +666,27 @@ struct SettingsPage: View {
                     Divider()
                     OptionRow(title: "Hold or tap", help: "Both always work. Hold the key while you talk and let go to finish, or tap once to start hands-free and tap again to stop.") {
                         Image(systemName: "hand.tap").foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
+                Card {
+                    OptionRow(title: "Microphone", help: "System default follows whatever macOS uses, such as AirPods when they connect.") {
+                        Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
+                                                      set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
+                            Text("System default").tag("")
+                            ForEach(mics) { Text($0.name).tag($0.uid) }
+                        }.labelsHidden().frame(width: 240)
+                    }
+                    Divider()
+                    OptionRow(title: "Start and stop sounds", help: "A soft click when SilentType starts and stops listening.") {
+                        Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
+                        Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
                     }
                 }
             }
@@ -699,6 +767,15 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "General", detail: "How SilentType starts.")
+                Card {
+                    OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
+                        Toggle("", isOn: binding(\.launchAtLogin)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "AI agents", detail: "Let Claude or ChatGPT manage SilentType locally, like adding 200 words at once. They talk to the silenttype tool on this Mac.")
                 Card {
                     OptionRow(title: "Claude Desktop", help: "Paste into Settings → Developer → Edit Config.") { copyButton("cd", AgentSetup.claudeDesktop) }
@@ -711,7 +788,7 @@ struct SettingsPage: View {
                 }
             }
         }
-        .onAppear { cameras = Camera.devices() }
+        .onAppear { cameras = Camera.devices(); mics = AudioDevices.inputs() }
         .task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) }
     }
 
@@ -818,5 +895,155 @@ struct KeyField: View {
             }
             testing = false
         }
+    }
+}
+
+
+// MARK: - Home extras
+
+/// Words today, all time, speaking speed and time saved, with a button to transcribe a file.
+struct StatsStrip: View {
+    let stats: UsageStats
+    let transcribe: () -> Void
+
+    var body: some View {
+        Card(padding: 16) {
+            HStack(alignment: .center, spacing: 0) {
+                stat("\(stats.today)", "words today")
+                divider
+                stat(stats.totalWords.formatted(), "words in total")
+                divider
+                stat(stats.wordsPerMinute > 0 ? "\(stats.wordsPerMinute)" : "—", "words a minute")
+                divider
+                stat(stats.minutesSaved > 0 ? "\(stats.minutesSaved) min" : "—", "saved vs typing")
+                Spacer(minLength: 16)
+                Button(action: transcribe) { Label("Transcribe a file…", systemImage: "waveform.badge.plus") }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                    .help("Turn a voice memo or other audio file into text, on this Mac")
+            }
+        }
+    }
+
+    private var divider: some View { Divider().frame(height: 30).padding(.horizontal, 16) }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize()
+    }
+}
+
+/// A search box that matches the rest of the window.
+struct SearchField: View {
+    @Binding var text: String
+    var prompt = "Search"
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12))
+            TextField(prompt, text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 26)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// Pick an audio file and get its text, transcribed on this Mac with your voice model.
+struct FileTranscribeSheet: View {
+    @ObservedObject var engine: DictationEngine
+    @Environment(\.dismiss) private var dismiss
+    @State private var file: URL?
+    @State private var text = ""
+    @State private var working = false
+    @State private var error: String?
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Transcribe a file").font(.system(size: 17, weight: .semibold))
+            Text("Voice memos, recordings and other audio files. Transcribed on this Mac; the file never leaves it.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            if text.isEmpty {
+                VStack(spacing: 10) {
+                    if working {
+                        ProgressView().controlSize(.regular)
+                        Text("Transcribing \(file?.lastPathComponent ?? "")…").foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "waveform").font(.system(size: 30)).foregroundStyle(Theme.accent)
+                        Text("Drop an audio file here").font(.system(size: 13, weight: .medium))
+                        Button("Choose file…", action: choose).buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(targeted ? 0.08 : 0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.primary.opacity(0.2)))
+                .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                    _ = providers.first?.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { Task { @MainActor in run(url) } }
+                    }
+                    return true
+                }
+            } else {
+                TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 200)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+            }
+            HStack {
+                if !text.isEmpty {
+                    Button("Another file…") { text = ""; choose() }
+                }
+                Spacer()
+                if !text.isEmpty {
+                    Button("Save…", action: save)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { run(url) }
+    }
+
+    private func run(_ url: URL) {
+        file = url; error = nil; working = true
+        Task {
+            do {
+                let result = try await engine.transcribe(file: url)
+                text = result.isEmpty ? "" : result
+                if result.isEmpty { error = "No speech found in that file." }
+            } catch {
+                self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            working = false
+        }
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ((file?.deletingPathExtension().lastPathComponent) ?? "Transcript") + ".txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 }
