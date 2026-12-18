@@ -34,18 +34,18 @@ struct MainWindow: View {
     }
 
     @ObservedObject var engine: DictationEngine
-    @State var page: Page = .home
+    @State var page: Page = Page(rawValue: UserDefaults.standard.string(forKey: "debugPage") ?? "") ?? .home
 
     var body: some View {
         NavigationSplitView {
-            VStack(spacing: 0) {
-                List(Page.allCases, selection: $page) { p in
-                    Label(p.title, systemImage: p.symbol).tag(p)
-                }
-                .listStyle(.sidebar)
-                PrivacyBadge().padding(12)
+            List(Page.allCases, selection: $page) { p in
+                Label(p.title, systemImage: p.symbol).tag(p)
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 240)
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PrivacyBadge().padding(.horizontal, 10).padding(.bottom, 12)
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
         } detail: {
             ScrollView {
                 Group {
@@ -54,7 +54,7 @@ struct MainWindow: View {
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
                     case .airpods: AirPodsPage(engine: engine)
-                    case .vocabulary: VocabularyView()
+                    case .vocabulary: VocabularyView(embedded: true)
                     case .writing: WritingPage(engine: engine)
                     case .settings: SettingsPage(engine: engine)
                     }
@@ -72,14 +72,19 @@ struct MainWindow: View {
 /// Always visible: the promise that nothing leaves the Mac.
 struct PrivacyBadge: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "lock.shield.fill").foregroundStyle(Theme.green)
-            Text("Everything runs on this Mac. Nothing is sent anywhere.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.green)
+            Text("Your voice, video and lip data stay on this Mac.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
-        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -220,9 +225,10 @@ struct ModelsPage: View {
     @State private var tab: ModelInfo.Kind = .voice
     @State private var ollamaReady = false
     @State private var ollamaModels: [String] = []
+    @State private var keys: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 16) {
             Text(tab == .cleanup ? "Apple Intelligence and Ollama run on this Mac. OpenAI and Anthropic are optional, use your own key, and send only text. SilentType never downloads cleanup models." : "Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
                 .foregroundStyle(.secondary)
             Picker("", selection: $tab) {
@@ -233,9 +239,15 @@ struct ModelsPage: View {
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
 
             ForEach(models) { m in
-                ModelCard(model: m, status: status(m), inUse: inUse(m), use: use(m))
+                ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m), use: use(m)) {
+                    if let account = account(m) {
+                        Divider().padding(.vertical, 2)
+                        KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
+                    }
+                }
             }
         }
+        .onAppear(perform: refreshKeys)
         .task {
             ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
             ollamaReady = !ollamaModels.isEmpty
@@ -250,15 +262,39 @@ struct ModelsPage: View {
         }
     }
 
+    private func account(_ m: ModelInfo) -> String? {
+        switch m.id {
+        case "openai": return Keychain.openAI
+        case "anthropic": return Keychain.anthropic
+        default: return nil
+        }
+    }
+
+    private func refreshKeys() {
+        keys = Set([Keychain.openAI, Keychain.anthropic].filter { Keychain.get($0) != nil })
+    }
+
+    /// Picked, but can't run yet: Apple Intelligence covers until a key is saved.
+    private func needsKey(_ m: ModelInfo) -> Bool {
+        guard let account = account(m) else { return false }
+        let picked = (m.id == "openai" && engine.settings.cleanup == .openAI) || (m.id == "anthropic" && engine.settings.cleanup == .anthropic)
+        return picked && !keys.contains(account)
+    }
+
     private func inUse(_ m: ModelInfo) -> Bool {
         switch m.id {
         case engine.settings.voiceModel: return true
         case "auto-avsr-vsr": return engine.lipModelReady
         case "my-lip-adapter": return engine.learning.adapterInstalled
-        case "apple-intelligence": return [.appleIntelligence, .automatic].contains(engine.settings.cleanup)
-        case "ollama": return engine.settings.cleanup == .ollama
-        case "openai": return engine.settings.cleanup == .openAI
-        case "anthropic": return engine.settings.cleanup == .anthropic
+        case "apple-intelligence":
+            if [.appleIntelligence, .automatic].contains(engine.settings.cleanup) { return true }
+            if engine.settings.cleanup == .ollama { return !ollamaReady }
+            if engine.settings.cleanup == .openAI { return !keys.contains(Keychain.openAI) }
+            if engine.settings.cleanup == .anthropic { return !keys.contains(Keychain.anthropic) }
+            return false
+        case "ollama": return engine.settings.cleanup == .ollama && ollamaReady
+        case "openai": return engine.settings.cleanup == .openAI && keys.contains(Keychain.openAI)
+        case "anthropic": return engine.settings.cleanup == .anthropic && keys.contains(Keychain.anthropic)
         default: return false
         }
     }
@@ -270,8 +306,8 @@ struct ModelsPage: View {
         case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
         case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
-        case "openai": return Keychain.get(Keychain.openAI) == nil ? "Add your OpenAI key in Settings → Cleanup" : "Key saved in Keychain · model \(engine.settings.openAIModel)"
-        case "anthropic": return Keychain.get(Keychain.anthropic) == nil ? "Add your Anthropic key in Settings → Cleanup" : "Key saved in Keychain · model \(engine.settings.anthropicModel)"
+        case "openai": return keys.contains(Keychain.openAI) ? "Model \(engine.settings.openAIModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
+        case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         default: return m.kind == .voice ? "Downloads when chosen" : ""
         }
     }
@@ -287,17 +323,19 @@ struct ModelsPage: View {
     }
 }
 
-struct ModelCard: View {
+struct ModelCard<Extra: View>: View {
     let model: ModelInfo
     let status: String
     let inUse: Bool
+    var needsKey = false
     let use: (() -> Void)?
+    @ViewBuilder var extra: Extra
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
+        Card(padding: 18) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(model.name).font(.system(size: 15, weight: .semibold))
                             ForEach(model.badges, id: \.self) { b in
@@ -306,29 +344,48 @@ struct ModelCard: View {
                                     .background(Theme.violet.opacity(0.15), in: Capsule())
                             }
                         }
-                        Text("\(model.publisher) · \(model.bestFor)").font(.callout).foregroundStyle(.secondary)
+                        Text(model.bestFor)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
-                    if inUse {
-                        StatusChip(text: "In use", color: Theme.green)
-                    } else if let use {
-                        Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
+                    Spacer(minLength: 12)
+                    Group {
+                        if inUse {
+                            StatusChip(text: "In use", color: Theme.green)
+                        } else if needsKey {
+                            StatusChip(text: "Needs key", color: .orange)
+                        } else if let use {
+                            Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
+                        }
+                    }
+                    .fixedSize()
+                }
+                Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 14) {
+                    GridRow {
+                        Dots(label: "Speed", value: model.speed).frame(width: 150, alignment: .leading)
+                        Dots(label: "Accuracy", value: model.accuracy).frame(width: 130, alignment: .leading)
+                        Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB").frame(width: 110, alignment: .leading)
+                        Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
+                    }
+                    GridRow {
+                        Fact(label: "Languages", value: model.languages)
+                        Fact(label: "Runs on", value: model.runsOn)
+                        Fact(label: "Licence", value: model.license).gridCellColumns(2)
                     }
                 }
-                HStack(spacing: 24) {
-                    Dots(label: "Speed", value: model.speed)
-                    Dots(label: "Accuracy", value: model.accuracy)
-                    Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB")
-                    Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
+                if !status.isEmpty {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 24) {
-                    Fact(label: "Languages", value: model.languages)
-                    Fact(label: "Runs on", value: model.runsOn)
-                    Fact(label: "Licence", value: model.license)
-                }
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                extra
             }
         }
+    }
+}
+
+extension ModelCard where Extra == EmptyView {
+    init(model: ModelInfo, status: String, inUse: Bool, needsKey: Bool = false, use: (() -> Void)?) {
+        self.init(model: model, status: status, inUse: inUse, needsKey: needsKey, use: use) { EmptyView() }
     }
 }
 
@@ -602,7 +659,7 @@ struct SettingsPage: View {
                     if engine.settings.cleanup == .openAI {
                         Divider()
                         OptionRow(title: "OpenAI API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
-                            KeyField(account: Keychain.openAI)
+                            KeyField(account: Keychain.openAI, provider: "OpenAI", settings: engine.settings)
                         }
                         Divider()
                         OptionRow(title: "OpenAI model", help: "Default gpt-6-luna, the fastest and cheapest.") {
@@ -612,7 +669,7 @@ struct SettingsPage: View {
                     if engine.settings.cleanup == .anthropic {
                         Divider()
                         OptionRow(title: "Anthropic API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
-                            KeyField(account: Keychain.anthropic)
+                            KeyField(account: Keychain.anthropic, provider: "Anthropic", settings: engine.settings)
                         }
                         Divider()
                         OptionRow(title: "Claude model", help: "Default claude-haiku-5-5, the fastest Claude.") {
@@ -692,26 +749,74 @@ enum AgentSetup {
 /// A secure field that saves an API key straight to the Keychain.
 struct KeyField: View {
     let account: String
+    var provider = "this service"
+    var settings: SilentKit.Settings? = nil
+    var changed: () -> Void = {}
     @State private var text = ""
     @State private var saved = false
+    @State private var testing = false
+    @State private var result: (ok: Bool, text: String)?
 
     var body: some View {
-        HStack(spacing: 6) {
-            SecureField(saved ? "Saved in Keychain" : "Paste key", text: $text)
-                .textFieldStyle(.roundedBorder).frame(width: 170)
-                .onSubmit(save)
-            Button(saved && text.isEmpty ? "Remove" : "Save") {
-                if saved && text.isEmpty { Keychain.set(nil, for: account); saved = false } else { save() }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SecureField(saved ? "Key saved in Keychain. Paste a new one to replace it." : "Paste your \(provider) API key", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 200, maxWidth: 320)
+                    .onSubmit(save)
+                Button("Save", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if saved {
+                    if settings != nil {
+                        Button(testing ? "Testing…" : "Test", action: test).disabled(testing)
+                    }
+                    Button("Remove", role: .destructive) {
+                        Keychain.set(nil, for: account)
+                        saved = false; result = nil; changed()
+                    }
+                }
             }
-            .buttonStyle(QuietButtonStyle())
+            .controlSize(.regular)
+            .fixedSize(horizontal: false, vertical: true)
+            if let result {
+                Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(result.ok ? Theme.green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Stored in your Mac's Keychain. Only the recognised text is sent, never audio or video.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .onAppear { saved = Keychain.get(account) != nil }
     }
 
     private func save() {
-        guard !text.isEmpty else { return }
-        Keychain.set(text, for: account)
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        Keychain.set(key, for: account)
         text = ""
         saved = true
+        changed()
+        if settings != nil { test() }
+    }
+
+    private func test() {
+        guard let settings else { return }
+        testing = true; result = nil
+        Task {
+            let request = CleanupRequest(source: .speech, candidates: ["um so can you send me the deck by tomorrow"], words: [])
+            do {
+                let service: CleanupService? = account == Keychain.openAI ? OpenAICleanup(settings: settings) : AnthropicCleanup(settings: settings)
+                guard let service else { throw CancellationError() }
+                let reply = try await service.clean(request)
+                result = (true, "Key works. Sample: “\(reply.prefix(60))”")
+            } catch {
+                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                result = (false, "Didn't work: \(why)")
+            }
+            testing = false
+        }
     }
 }

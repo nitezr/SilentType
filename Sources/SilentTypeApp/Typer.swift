@@ -1,42 +1,39 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 
-/// Puts text at the cursor of the frontmost app by pasting it, then restores your clipboard.
+/// Puts text at the cursor of the frontmost app by pasting it. The text stays on the clipboard.
 enum Typer {
-    static func type(_ text: String) {
-        let board = NSPasteboard.general
-        let saved = board.pasteboardItems?.map { item -> [NSPasteboard.PasteboardType: Data] in
-            var copy: [NSPasteboard.PasteboardType: Data] = [:]
-            for type in item.types { if let data = item.data(forType: type) { copy[type] = data } }
-            return copy
-        } ?? []
+    /// macOS lets an app press keys for you only with Accessibility allowed.
+    static var canPaste: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
 
+    /// Returns false when it could only copy the text (no permission to press ⌘V).
+    @discardableResult
+    static func type(_ text: String) -> Bool {
+        let board = NSPasteboard.general
+        guard canPaste else {
+            board.clearContents()
+            board.setString(text, forType: .string)
+            return false
+        }
         board.clearContents()
         board.setString(text, forType: .string)
-        // Tell clipboard managers this is a transient entry they shouldn't keep.
-        board.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+        // The text stays on the clipboard, so ⌘V always works if an app ignores the paste.
 
-        let source = CGEventSource(stateID: .combinedSessionState)
-        // Release any held modifier so the app sees a plain ⌘V.
-        source?.setLocalEventsFilterDuringSuppressionState([.permitLocalMouseEvents, .permitSystemDefinedEvents],
-                                                           state: .eventSuppressionStateSuppressionInterval)
-        let v = CGKeyCode(kVK_ANSI_V)
-        let down = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: true)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: v, keyDown: false)
-        down?.flags = .maskCommand
-        up?.flags = .maskCommand
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            guard board.string(forType: .string) == text else { return } // you copied something new
-            board.clearContents()
-            let items = saved.map { entry -> NSPasteboardItem in
-                let item = NSPasteboardItem()
-                for (type, data) in entry { item.setData(data, forType: type) }
-                return item
-            }
-            if !items.isEmpty { board.writeObjects(items) }
+        // Press ⌘V the way a keyboard does: ⌘ down, V down, V up, ⌘ up, a few ms apart.
+        // Chat apps built on web views (Claude, Slack, Discord) miss a ⌘V that has no real ⌘ press.
+        let source = CGEventSource(stateID: .hidSystemState)
+        func key(_ code: Int, _ down: Bool, _ flags: CGEventFlags) {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down)
+            e?.flags = flags
+            e?.post(tap: .cghidEventTap)
+            usleep(12_000)
         }
+        key(kVK_Command, true, .maskCommand)
+        key(kVK_ANSI_V, true, .maskCommand)
+        key(kVK_ANSI_V, false, .maskCommand)
+        key(kVK_Command, false, [])
+
+        return true
     }
 }

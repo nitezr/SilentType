@@ -271,17 +271,26 @@ public enum Cleanup {
     static func sane(_ text: String, for r: CleanupRequest) -> Bool {
         guard r.source == .speech, let original = r.candidates.first, !original.isEmpty else { return true }
         let ratio = Double(text.count) / Double(max(original.count, 1))
-        return ratio > 0.4 && ratio < 1.6
+        guard ratio > 0.4 && ratio < 1.6 else { return false }
+        let said = original.lowercased()
+        for extra in [r.screen?.windowTitle, r.screen?.appName] {
+            if let extra, extra.count > 2, text.lowercased().contains(extra.lowercased()), !said.contains(extra.lowercased()) {
+                return false
+            }
+        }
+        return true
     }
 
     static func chain(settings: Settings) async -> [CleanupService] {
         let ollama = OllamaCleanup(settings: settings)
+        // If the chosen engine has no key, isn't running or fails, Apple Intelligence covers on this Mac.
+        let apple: [CleanupService] = AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
         switch settings.cleanup {
         case .off: return []
         case .appleIntelligence: return [AppleIntelligenceCleanup()]
-        case .ollama: return ollama.map { [$0] } ?? []
-        case .openAI: return OpenAICleanup(settings: settings).map { [$0] } ?? []
-        case .anthropic: return AnthropicCleanup(settings: settings).map { [$0] } ?? []
+        case .ollama: return (ollama.map { [$0] } ?? []) + apple
+        case .openAI: return (OpenAICleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
+        case .anthropic: return (AnthropicCleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .automatic:
             return AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
         }

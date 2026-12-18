@@ -86,7 +86,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .main:
             window = makeWindow(MainWindow(engine: engine), title: "SilentType", hideTitle: false)
             window.styleMask.insert(.resizable)
-            window.setContentSize(NSSize(width: 900, height: 660))
+            // A unified toolbar makes the sidebar sit under the window buttons, like Mail and Notes.
+            let toolbar = NSToolbar(identifier: "SilentTypeMain")
+            toolbar.displayMode = .iconOnly
+            window.toolbar = toolbar
+            window.toolbarStyle = .unified
+            window.contentMinSize = NSSize(width: 820, height: 600)
+            let small = UserDefaults.standard.bool(forKey: "debugMinSize")
+            window.setContentSize(small ? NSSize(width: 820, height: 600) : NSSize(width: 900, height: 660))
         }
         windows[screen] = window
         window.center()

@@ -8,6 +8,9 @@ import SwiftUI
 struct VocabularyView: View {
     enum Tab: String, CaseIterable { case words = "Words", fixes = "Fixes" }
 
+    /// Inside the main window the sidebar already names the page and gives the padding.
+    var embedded = false
+
     @State private var vocabulary = Vocabulary.load()
     @State private var tab = Tab.words
     @State private var newWord = ""
@@ -21,29 +24,40 @@ struct VocabularyView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
+                if !embedded {
                     Text("Vocabulary").font(.system(size: 20, weight: .bold, design: .rounded))
-                    Text(tab == .words
-                         ? "Names, products and jargon. SilentType prefers these spellings and catches lip look-alikes (“get hub” → GitHub)."
-                         : "When SilentType keeps typing the wrong thing, add a fix: what it typed → what you meant. Best for short names.")
-                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                Text(tab == .words
+                     ? "Names, products and jargon. SilentType prefers these spellings and catches lip look-alikes (“get hub” → GitHub)."
+                     : "When SilentType keeps typing the wrong thing, add a fix: what it typed → what you meant. Best for short names.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 200)
-                Spacer()
-                TextField("Search", text: $filter).textFieldStyle(.roundedBorder).frame(width: 160)
-                Button("Bulk add…") { showImport = true }.buttonStyle(QuietButtonStyle())
-                Menu("JSON") {
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 180)
+                Spacer(minLength: 16)
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12))
+                    TextField("Search", text: $filter).textFieldStyle(.plain)
+                }
+                .padding(.horizontal, 8).frame(width: 170, height: 24)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Menu {
+                    Button("Bulk add…") { showImport = true }
+                    Divider()
                     Button("Import JSON…", action: importJSON)
                     Button("Export JSON…", action: exportJSON)
+                } label: {
+                    Label("Add & import", systemImage: "square.and.arrow.down")
                 }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help("Import or export your words and fixes as a JSON file")
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
+                .fixedSize()
+                .help("Paste many words at once, or import and export your words and fixes as JSON")
             }
+            .controlSize(.regular)
 
             if tab == .words { wordsTab } else { fixesTab }
 
@@ -51,8 +65,8 @@ struct VocabularyView: View {
                 Text(importResult).font(.system(size: 12)).foregroundStyle(Theme.green)
             }
         }
-        .padding(24)
-        .frame(minWidth: 560, minHeight: 480)
+        .padding(embedded ? 0 : 24)
+        .frame(minWidth: embedded ? 0 : 560, minHeight: embedded ? 0 : 480, alignment: .topLeading)
         .onReceive(tick) { _ in
             let fresh = Vocabulary.load()   // an AI agent may have changed it
             if fresh != vocabulary { vocabulary = fresh }
@@ -146,7 +160,7 @@ struct VocabularyView: View {
                 List { content() }.listStyle(.inset).scrollContentBackground(.hidden)
             }
         }
-        .frame(maxHeight: .infinity)
+        .frame(minHeight: 340, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.03)))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
     }

@@ -262,7 +262,9 @@ final class DictationEngine: ObservableObject {
             let text = style == .verbatim ? cleaned.text : vocabulary.apply(to: cleaned.text, lips: source == .lips)
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
-            Typer.type(text)
+            if !Typer.type(text) {
+                show(.problem("Copied. Press ⌘V to paste. Allow Accessibility for SilentType to paste automatically."))
+            }
 
             // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
             var clipID: String?
@@ -333,7 +335,9 @@ final class DictationEngine: ObservableObject {
 
     private func repaste() {
         guard let text = last?.text, !recording else { return }
-        Typer.type(text)
+        if !Typer.type(text) {
+            show(.problem("Copied. Press ⌘V to paste. Allow Accessibility for SilentType to paste automatically."))
+        }
     }
 
     var speechStatusText: String {
