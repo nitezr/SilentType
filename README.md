@@ -25,6 +25,10 @@
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
 - **Per-app writing style.** Casual in chat, formal in email, exact in code.
 - **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
+- **Everyday dictation basics.** Pick your microphone, start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
+- **History and stats.** Search, copy, delete or export past dictations, re-paste the last one from the menu, and see words today, speaking speed and time saved.
+- **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
+- **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
 - **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
 
 ## How it works

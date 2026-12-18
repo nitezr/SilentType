@@ -85,3 +85,12 @@ final class LearningTests: XCTestCase {
         XCTAssertEqual(v.apply(to: "ask pria"), "ask Priya")
     }
 }
+
+final class FormattingTests: XCTestCase {
+    func testSpokenCommands() {
+        XCTAssertEqual(SpokenFormatting.apply("Hi team, new line thanks for today."), "Hi team,\nThanks for today.")
+        XCTAssertEqual(SpokenFormatting.apply("First point. New paragraph. second point."), "First point.\n\nSecond point.")
+        XCTAssertEqual(SpokenFormatting.apply("Shopping bullet point milk bullet point eggs"), "Shopping\n• Milk\n• Eggs")
+        XCTAssertEqual(SpokenFormatting.apply("Nothing to change here."), "Nothing to change here.")
+    }
+}

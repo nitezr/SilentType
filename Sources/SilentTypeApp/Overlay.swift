@@ -50,7 +50,7 @@ struct OverlayView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .lineLimit(1)
-                    .truncationMode(.tail)
+                    .truncationMode(engine.phase == .listening ? .head : .tail)
                     .frame(maxWidth: 300, alignment: .leading)
             }
             if engine.phase == .listening, engine.settings.inputMode != .voice || engine.settings.learnLips {
@@ -89,7 +89,9 @@ struct OverlayView: View {
 
     private var label: String? {
         switch engine.phase {
-        case .listening: return engine.settings.inputMode == .silent ? "Mouth your words…" : nil
+        case .listening:
+            if engine.settings.inputMode == .silent { return "Mouth your words…" }
+            return engine.draft.isEmpty ? nil : engine.draft
         case .transcribing: return nil
         case .polishing: return nil
         case .typed(let text): return text
