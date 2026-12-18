@@ -5,7 +5,7 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, models, learning, vocabulary, writing, settings
+        case home, models, learning, airpods, vocabulary, writing, settings
         var id: String { rawValue }
 
         var title: String {
@@ -13,6 +13,7 @@ struct MainWindow: View {
             case .home: return "Home"
             case .models: return "Models"
             case .learning: return "Lip learning"
+            case .airpods: return "AirPods motion"
             case .vocabulary: return "Vocabulary"
             case .writing: return "Writing style"
             case .settings: return "Settings"
@@ -24,6 +25,7 @@ struct MainWindow: View {
             case .home: return "house"
             case .models: return "cpu"
             case .learning: return "mouth"
+            case .airpods: return "airpodspro"
             case .vocabulary: return "character.book.closed"
             case .writing: return "text.alignleft"
             case .settings: return "gearshape"
@@ -36,12 +38,14 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Page.allCases, selection: $page) { p in
-                Label(p.title, systemImage: p.symbol).tag(p)
+            VStack(spacing: 0) {
+                List(Page.allCases, selection: $page) { p in
+                    Label(p.title, systemImage: p.symbol).tag(p)
+                }
+                .listStyle(.sidebar)
+                PrivacyBadge().padding(12)
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 220)
-            .safeAreaInset(edge: .bottom) { PrivacyBadge().padding(12) }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 240)
         } detail: {
             ScrollView {
                 Group {
@@ -49,6 +53,7 @@ struct MainWindow: View {
                     case .home: HomePage(engine: engine, go: { page = $0 })
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
+                    case .airpods: AirPodsPage(engine: engine)
                     case .vocabulary: VocabularyView()
                     case .writing: WritingPage(engine: engine)
                     case .settings: SettingsPage(engine: engine)
@@ -415,13 +420,6 @@ struct LearningPage: View {
                     OptionRow(title: "Learn my lips", help: "Turns on the camera while you dictate by voice. Turn off to stop learning.") {
                         Toggle("", isOn: Binding(get: { engine.settings.learnLips }, set: { v in engine.update { $0.learnLips = v } }))
                             .labelsHidden().toggleStyle(.switch)
-                    }
-                    Divider()
-                    OptionRow(title: "AirPods motion (experimental)", help: "With AirPods in, also record head movement next to each mouth clip (about 1 KB a second, on this Mac). Used later to test whether motion helps reading your lips.") {
-                        Toggle("", isOn: Binding(get: { engine.settings.airpodsMotion }, set: { v in
-                            engine.update { $0.airpodsMotion = v }
-                            if v && !HeadMotion.authorized { engine.headMotion.requestPermission() }
-                        })).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
                     OptionRow(title: "Stored on this Mac", help: "\(ByteCountFormatter.string(fromByteCount: Int64(ClipStore.bytes), countStyle: .file)) in ~/Library/Application Support/SilentType/LipClips") {
