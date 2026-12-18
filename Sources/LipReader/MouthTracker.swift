@@ -117,6 +117,36 @@ public struct ClipBuilder: Sendable {
         return last.time - first.time
     }
 
+    /// The full 96×96 crops resampled to 25 fps, as stored for learning.
+    public func resampledFrames() -> (pixels: [UInt8], count: Int)? {
+        guard let first = crops.first, crops.count >= 2 else { return nil }
+        let count = Int((duration * MouthClip.framesPerSecond).rounded()) + 1
+        let n = MouthCrop.side * MouthCrop.side
+        var out = [UInt8](); out.reserveCapacity(count * n)
+        var j = 0
+        for i in 0..<count {
+            let t = first.time + Double(i) / MouthClip.framesPerSecond
+            while j + 1 < crops.count && abs(crops[j + 1].time - t) <= abs(crops[j].time - t) { j += 1 }
+            out.append(contentsOf: crops[j].pixels)
+        }
+        return (out, count)
+    }
+
+    /// Turns stored 96×96 frames (25 fps) back into lip-model input.
+    public static func clip(fromStored frames: [UInt8], count: Int) -> MouthClip? {
+        let full = MouthCrop.side, side = MouthClip.side, offset = (full - side) / 2
+        guard count > 0, frames.count == count * full * full else { return nil }
+        var pixels = [Float](repeating: 0, count: count * side * side)
+        for i in 0..<count {
+            let src = i * full * full, dst = i * side * side
+            for y in 0..<side {
+                let row = src + (y + offset) * full + offset
+                for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + x]) / 255 - mean) / std }
+            }
+        }
+        return MouthClip(pixels: pixels, frameCount: count)
+    }
+
     /// Resamples to 25 fps by nearest frame, centre-crops 88×88 and normalises.
     public func build() -> MouthClip? {
         guard let first = crops.first, crops.count >= 2 else { return nil }

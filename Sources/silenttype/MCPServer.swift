@@ -140,9 +140,17 @@ struct MCPServer {
                 try s.save()
                 return "Settings saved."
             },
+            Tool(name: "lip_learning_status",
+                 description: "How far SilentType has got learning the user's lips: clips recorded and the latest "
+                    + "lip-reading word accuracy.",
+                 schema: ["type": "object", "properties": [String: Any]()]) { _ in
+                let state = Learning.load()
+                return Self.json(["clips": ClipStore.count, "typicalClipsNeeded": Learning.typicalClipsNeeded,
+                             "wordAccuracy": state.latest?.wordAccuracy ?? 0, "adapterInstalled": state.adapterInstalled])
+            },
             Tool(name: "recent_dictations",
-                 description: "The user's recent dictations: the lip reader's guesses and the final text. Use them "
-                    + "to spot words to add or fixes to make.",
+                 description: "The user's recent dictations: what the speech or lip model recognised (raw) and the final "
+                    + "text. Use them to spot words to add or fixes to make.",
                  schema: ["type": "object", "properties": ["limit": ["type": "integer", "minimum": 1, "maximum": 200]]]) { args in
                 let e = JSONEncoder()
                 e.dateEncodingStrategy = .iso8601

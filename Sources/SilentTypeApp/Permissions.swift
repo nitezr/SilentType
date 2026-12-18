@@ -2,14 +2,15 @@ import AppKit
 import AVFoundation
 import ApplicationServices
 
-/// The three macOS permissions SilentType needs, and how to ask for each.
+/// The macOS permissions SilentType needs, and how to ask for each.
 enum Permission: String, CaseIterable, Identifiable {
-    case camera, inputMonitoring, accessibility
+    case microphone, camera, inputMonitoring, accessibility
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .microphone: return "Microphone"
         case .camera: return "Camera"
         case .inputMonitoring: return "Input Monitoring"
         case .accessibility: return "Accessibility"
@@ -18,6 +19,7 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .microphone: return "mic.fill"
         case .camera: return "camera.fill"
         case .inputMonitoring: return "keyboard.fill"
         case .accessibility: return "text.cursor"
@@ -26,7 +28,8 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var why: String {
         switch self {
-        case .camera: return "To read your lips. Video is processed on this Mac and never saved or sent."
+        case .microphone: return "To hear you while you dictate. Audio is turned into text on this Mac and never saved or sent."
+        case .camera: return "To learn and read your lips. Only small grey mouth pictures are kept, on this Mac."
         case .inputMonitoring: return "To notice when you hold the dictation key. SilentType ignores every other key."
         case .accessibility: return "To type the finished text into the app you're using."
         }
@@ -34,6 +37,7 @@ enum Permission: String, CaseIterable, Identifiable {
 
     var isGranted: Bool {
         switch self {
+        case .microphone: return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         case .camera: return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         case .inputMonitoring: return CGPreflightListenEventAccess()
         case .accessibility: return AXIsProcessTrusted()
@@ -46,6 +50,12 @@ enum Permission: String, CaseIterable, Identifiable {
     @MainActor
     func request() async {
         switch self {
+        case .microphone:
+            if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+                _ = await AVCaptureDevice.requestAccess(for: .audio)
+            } else {
+                openSettings("Privacy_Microphone")
+            }
         case .camera:
             if AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined {
                 _ = await AVCaptureDevice.requestAccess(for: .video)

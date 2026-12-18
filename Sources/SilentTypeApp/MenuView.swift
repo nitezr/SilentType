@@ -5,7 +5,6 @@ import SwiftUI
 struct MenuView: View {
     @ObservedObject var engine: DictationEngine
     let open: (AppDelegate.Screen) -> Void
-    @State private var recent: [SilentKit.Dictation] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -19,49 +18,43 @@ struct MenuView: View {
                 StatusChip(text: ready ? "Ready" : "Setup", color: ready ? Theme.green : Theme.amber)
             }
 
-            Card(padding: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: "keyboard").foregroundStyle(Theme.accent)
-                    Text("Hold **\(engine.settings.dictationKey.label)** and mouth your words.")
-                        .font(.system(size: 12))
-                }
+            Picker("", selection: Binding(get: { engine.settings.inputMode }, set: { m in engine.update { $0.inputMode = m } })) {
+                ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
             }
+            .pickerStyle(.segmented).labelsHidden()
 
-            if !recent.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("RECENT").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
-                    ForEach(recent.prefix(3), id: \.date) { item in
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(item.text, forType: .string)
-                        } label: {
-                            Text(item.text).font(.system(size: 12)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Click to copy")
+            Card(padding: 12) {
+                HStack(spacing: 12) {
+                    ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy).frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Lip learning").font(.system(size: 12, weight: .semibold))
+                        Text(learningLine).font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                 }
             }
 
             Divider()
             VStack(spacing: 2) {
-                row("Vocabulary…", "character.book.closed") { open(.vocabulary) }
-                row("Settings…", "gearshape") { open(.settings) }
-                if !Permission.allGranted { row("Finish setup…", "checkmark.shield") { open(.welcome) } }
+                row("Open SilentType…", "macwindow") { open(.main) }
+                if !Permission.allGranted || !engine.settings.finishedWelcome { row("Finish setup…", "checkmark.shield") { open(.welcome) } }
                 row("Quit SilentType", "power") { NSApp.terminate(nil) }
             }
         }
         .padding(16)
         .frame(width: 300)
-        .onAppear { recent = History.recent(limit: 3) }
     }
 
-    private var ready: Bool { engine.modelReady && Permission.allGranted }
+    private var ready: Bool { engine.speechReady && Permission.allGranted }
 
     private var statusLine: String {
-        if !engine.modelReady { return engine.modelStatus }
+        if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
-        return "Cleanup: \(engine.settings.cleanup.label)"
+        return "\(engine.settings.shortcutMode == .hold ? "Hold" : "Tap") \(engine.settings.dictationKey.label) to dictate"
+    }
+
+    private var learningLine: String {
+        if let acc = engine.learning.latest?.wordAccuracy { return "\(engine.clipCount) dictations · reads you \(Int(acc * 100))%" }
+        return "\(engine.clipCount) of about \(Learning.typicalClipsNeeded) dictations"
     }
 
     private func row(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {

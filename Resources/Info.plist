@@ -13,7 +13,8 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-    <key>NSCameraUsageDescription</key><string>SilentType reads your lips while you hold the dictation key. Video stays on this Mac and is never saved.</string>
+    <key>NSCameraUsageDescription</key><string>SilentType learns and reads your lips while you dictate. Only small grey mouth pictures are kept, on this Mac.</string>
+    <key>NSMicrophoneUsageDescription</key><string>SilentType turns your voice into text on this Mac while you dictate. Audio is never saved or sent.</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 SilentType</string>
 </dict>
 </plist>

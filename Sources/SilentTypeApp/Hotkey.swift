@@ -1,13 +1,17 @@
 import AppKit
 import SilentKit
 
-/// Watches the dictation key system-wide. Holding it starts a dictation, releasing it finishes,
-/// Esc cancels. Pressing any other key while holding it means you were using a shortcut, so that
+/// Watches the dictation key system-wide and reports presses and releases; the engine decides
+/// what they mean (hold to talk, or tap to start and stop). Esc cancels. Pressing any other key while holding it means you were using a shortcut, so that
 /// cancels quietly too. Needs Input Monitoring permission.
 final class Hotkey {
     var onPress: (() -> Void)?
     var onRelease: (() -> Void)?
     var onCancel: (() -> Void)?
+    /// Esc, at any time (used to cancel a tap-to-talk dictation).
+    var onEscape: (() -> Void)?
+    /// ⌥⇧V: paste the last dictation again.
+    var onRepaste: (() -> Void)?
 
     var key: DictationKey = .rightOption
     private(set) var isRunning = false
@@ -62,6 +66,12 @@ final class Hotkey {
                 DispatchQueue.main.async { self.onRelease?() }
             }
         case .keyDown:
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            if code == 53 { DispatchQueue.main.async { self.onEscape?() } }
+            if code == 9, event.flags.contains(.maskAlternate), event.flags.contains(.maskShift),
+               !event.flags.contains(.maskCommand), !event.flags.contains(.maskControl) {
+                DispatchQueue.main.async { self.onRepaste?() }
+            }
             guard held else { return }
             held = false
             DispatchQueue.main.async { self.onCancel?() }

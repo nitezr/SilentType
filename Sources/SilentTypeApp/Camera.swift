@@ -1,29 +1,69 @@
 import AVFoundation
 import CoreImage
 import LipReader
+import Vision
 
-/// Runs the webcam and turns each frame into a mouth crop. The camera only runs while you hold
-/// the dictation key, so the green camera light is your signal that SilentType is watching.
+/// Live readings for the camera check: how big your face is, how bright it is, how centred.
+struct CameraCheck: Equatable {
+    var preview: CGImage?
+    /// 0–1 each; 1 is ideal.
+    var faceSize: Double = 0
+    var light: Double = 0
+    var centred: Double = 0
+    var faceFound = false
+
+    var hint: String {
+        if !faceFound { return "Can't see a face. Look at the camera." }
+        if faceSize < 0.6 { return "Move a little closer." }
+        if faceSize > 1.4 { return "Move back a little." }
+        if light < 0.5 { return "It's too dark. Add light in front of you." }
+        if centred < 0.6 { return "Centre your face in the frame." }
+        return "Looks great."
+    }
+
+    var allGood: Bool { faceFound && (0.6...1.4).contains(faceSize) && light >= 0.5 && centred >= 0.6 }
+}
+
+/// Runs the camera and turns each frame into a mouth crop. The camera only runs while you
+/// dictate (or during the camera check), so the camera light tells you exactly when it's on.
 final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     struct Device: Identifiable, Hashable {
         let id: String
         let name: String
+        let builtIn: Bool
     }
 
+    /// Built-in camera first. iPhones (Continuity Camera) are listed but never picked by default.
     static func devices() -> [Device] {
         AVCaptureDevice.DiscoverySession(
             deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
             mediaType: .video, position: .unspecified
-        ).devices.map { Device(id: $0.uniqueID, name: $0.localizedName) }
+        ).devices
+            .map { Device(id: $0.uniqueID, name: $0.localizedName, builtIn: $0.deviceType == .builtInWideAngleCamera) }
+            .sorted { $0.builtIn && !$1.builtIn }
+    }
+
+    static func defaultDevice() -> AVCaptureDevice? {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera], mediaType: .video, position: .unspecified)
+            .devices.first
+            ?? AVCaptureDevice.DiscoverySession(deviceTypes: [.external], mediaType: .video, position: .unspecified).devices.first
+            ?? AVCaptureDevice.default(for: .video)
     }
 
     /// Called on the camera queue with each new crop, or nil when no face is visible.
     var onCrop: ((MouthCrop?) -> Void)?
+    /// Called about 8 times a second while `checking` is on.
+    var onCheck: ((CameraCheck) -> Void)?
+    var checking = false
 
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "silenttype.camera", qos: .userInteractive)
     private let tracker = MouthTracker()
+    private let context = CIContext()
     private var configuredID: String??
+    private var lastCheck = 0.0
+
+    var isRunning: Bool { session.isRunning }
 
     func start(deviceID: String?) throws {
         try queue.sync {
@@ -43,10 +83,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
         session.inputs.forEach(session.removeInput)
         session.outputs.forEach(session.removeOutput)
 
-        let device = deviceID.flatMap(AVCaptureDevice.init(uniqueID:))
-            ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
-            ?? AVCaptureDevice.default(for: .video)
-        guard let device else { throw CameraError.noCamera }
+        guard let device = deviceID.flatMap(AVCaptureDevice.init(uniqueID:)) ?? Self.defaultDevice() else {
+            throw CameraError.noCamera
+        }
         let input = try AVCaptureDeviceInput(device: device)
         guard session.canAddInput(input) else { throw CameraError.busy }
         session.addInput(input)
@@ -74,7 +113,40 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        if checking {
+            if time - lastCheck >= 0.12 { lastCheck = time; onCheck?(check(buffer)) }
+            return
+        }
         onCrop?(tracker.crop(buffer, time: time))
+    }
+
+    private func check(_ buffer: CVPixelBuffer) -> CameraCheck {
+        var result = CameraCheck()
+        let image = CIImage(cvPixelBuffer: buffer)
+        let scale = 480 / image.extent.width
+        let small = image.transformed(by: CGAffineTransform(scaleX: -scale, y: scale)) // mirror, like a mirror
+        let shifted = small.transformed(by: CGAffineTransform(translationX: -small.extent.minX, y: -small.extent.minY))
+        result.preview = context.createCGImage(shifted, from: shifted.extent)
+
+        let request = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request])
+        guard let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { return result }
+        result.faceFound = true
+        let box = face.boundingBox
+        // Ideal: face about a quarter of the frame width.
+        result.faceSize = Double(box.width / 0.25)
+        let dx = abs(box.midX - 0.5), dy = abs(box.midY - 0.5)
+        result.centred = max(0, 1 - Double(max(dx, dy)) * 2.5)
+        // Brightness of the face area.
+        let w = image.extent.width, h = image.extent.height
+        let faceRect = CGRect(x: box.minX * w, y: box.minY * h, width: box.width * w, height: box.height * h)
+        if let avg = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: image, kCIInputExtentKey: CIVector(cgRect: faceRect)])?.outputImage {
+            var px = [UInt8](repeating: 0, count: 4)
+            context.render(avg, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+            let luma = (0.299 * Double(px[0]) + 0.587 * Double(px[1]) + 0.114 * Double(px[2])) / 255
+            result.light = min(1, luma / 0.4)
+        }
+        return result
     }
 }
 

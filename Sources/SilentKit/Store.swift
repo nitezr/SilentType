@@ -14,6 +14,11 @@ public enum Store {
     public static var settingsFile: URL { folder.appendingPathComponent("settings.json") }
     public static var vocabularyFile: URL { folder.appendingPathComponent("vocabulary.json") }
     public static var historyFile: URL { folder.appendingPathComponent("history.jsonl") }
+    /// Small grey mouth clips recorded during voice dictation, with what you said. Never leaves this Mac.
+    public static var clipsFolder: URL { folder.appendingPathComponent("LipClips", isDirectory: true) }
+    public static var learningFile: URL { folder.appendingPathComponent("learning.json") }
+    /// Downloaded speech and lip models.
+    public static var modelsFolder: URL { folder.appendingPathComponent("Models", isDirectory: true) }
 
     static func ensureFolder() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

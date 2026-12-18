@@ -2,151 +2,266 @@ import Combine
 import SilentKit
 import SwiftUI
 
-/// First-run setup: what SilentType does, the three permissions, and a place to try it.
+/// First-run setup in four steps: what SilentType is, permissions, a camera check with the
+/// voice model downloading alongside, and a place to try it.
 struct WelcomeView: View {
     @ObservedObject var engine: DictationEngine
     let done: () -> Void
 
-    @State private var page = 0
+    @State private var step = 0
     @State private var granted: Set<Permission> = []
+    @State private var check = CameraCheck()
+    @State private var cameras: [Camera.Device] = []
     @State private var tryText = ""
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    private let steps = ["Welcome", "Permissions", "Camera & model", "Try it"]
 
     var body: some View {
         VStack(spacing: 0) {
+            StepBar(steps: steps, current: step).padding(.top, 28)
             Group {
-                switch page {
+                switch step {
                 case 0: intro
                 case 1: permissions
+                case 2: cameraCheck
                 default: tryIt
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, 40)
-            .padding(.top, 36)
-
+            .padding(.top, 22)
             footer
         }
-        .frame(width: 640, height: 520)
-        .background(alignment: .top) {
-            Theme.accentDiagonal.opacity(0.10).frame(height: 220).mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-        }
-        .onAppear(perform: refresh)
+        .frame(width: 680, height: 580)
+        .onAppear { refresh(); cameras = Camera.devices() }
         .onReceive(tick) { _ in refresh() }
+        .onChange(of: step) { _, new in new == 2 ? startCheck() : stopCheck() }
+        .onDisappear(perform: stopCheck)
     }
 
-    // MARK: Pages
+    // MARK: Steps
 
     private var intro: some View {
         VStack(spacing: 18) {
-            BrandMark(size: 72)
-            Text("Type without making a sound")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-            Text("SilentType reads your lips through your Mac's camera and types what you say, in any app. Perfect for open offices, late nights and meetings.")
-                .font(.system(size: 14)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center).frame(maxWidth: 460)
-            Card { HowItWorks(keyName: engine.settings.dictationKey.short) }
-                .padding(.top, 6)
-            Label("Video is processed on this Mac. It is never recorded or uploaded.", systemImage: "lock.fill")
-                .font(.system(size: 12)).foregroundStyle(.secondary)
+            BrandMark(size: 64)
+            Text("SilentType").font(.system(size: 30, weight: .bold))
+            Text("Dictation that learns to read your lips.").font(.title3).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                Feature(symbol: "waveform", title: "Starts as voice dictation", text: "Hold a key, talk, let go. Your words appear wherever you're typing.")
+                Feature(symbol: "mouth", title: "Learns your lips as you go", text: "Each dictation also teaches it how your lips move. After about \(Learning.typicalClipsNeeded)–200, you can switch the voice off.")
+                Feature(symbol: "lock.shield", title: "Private by design", text: "Speech, lips and cleanup all run on this Mac. Nothing is sent anywhere.")
+            }
+            .padding(.top, 8)
         }
     }
 
     private var permissions: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Three quick permissions").font(.system(size: 22, weight: .bold, design: .rounded))
-            Text("macOS asks you to approve each one. If a switch in System Settings is already on, turn it off and on again.")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-            VStack(spacing: 10) {
-                ForEach(Permission.allCases) { permission in
-                    Card(padding: 14) {
-                        HStack(spacing: 14) {
-                            Image(systemName: permission.symbol)
-                                .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
-                                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.accentDiagonal))
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(permission.title).font(.system(size: 14, weight: .semibold))
-                                Text(permission.why).font(.system(size: 12)).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer()
-                            if granted.contains(permission) {
-                                Label("Allowed", systemImage: "checkmark.circle.fill")
-                                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.green)
-                            } else {
-                                Button("Allow") { Task { await permission.request(); refresh() } }
-                                    .buttonStyle(PrimaryButtonStyle())
-                            }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("SilentType needs four permissions").font(.title2.bold())
+            Text("Each one is used only while you dictate.").foregroundStyle(.secondary)
+            ForEach(Permission.allCases) { p in
+                Card(padding: 12) {
+                    HStack(spacing: 12) {
+                        Image(systemName: p.symbol).font(.title3).frame(width: 28).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.title).font(.headline)
+                            Text(p.why).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if granted.contains(p) {
+                            StatusChip(text: "Allowed", color: Theme.green)
+                        } else {
+                            Button("Allow") { Task { await p.request(); refresh() } }.buttonStyle(PrimaryButtonStyle())
                         }
                     }
                 }
             }
-            if granted.contains(.inputMonitoring) && !engine.hotkeyRunning {
-                Text("Input Monitoring takes effect after SilentType restarts.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.amber)
+            Text("Allowed but not working? Quit and reopen SilentType once.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var cameraCheck: some View {
+        HStack(alignment: .top, spacing: 24) {
+            VStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14).fill(Color.black)
+                    if let img = check.preview {
+                        Image(decorative: img, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+                .frame(width: 300, height: 225)
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(check.allGood ? Theme.green : Color.clear, lineWidth: 3))
+                Picker("Camera", selection: Binding(get: { engine.settings.cameraID ?? "" },
+                                                    set: { v in engine.update { $0.cameraID = v.isEmpty ? nil : v }; restartCheck() })) {
+                    Text("Built-in (automatic)").tag("")
+                    ForEach(cameras) { Text($0.name).tag($0.id) }
+                }
+                .frame(width: 300)
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Camera check").font(.title2.bold())
+                Text(check.hint).font(.headline).foregroundStyle(check.allGood ? Theme.green : .primary)
+                Meter(label: "Distance", value: 1 - min(1, abs(check.faceSize - 1)), ok: (0.6...1.4).contains(check.faceSize))
+                Meter(label: "Light", value: check.light, ok: check.light >= 0.5)
+                Meter(label: "Centred", value: check.centred, ok: check.centred >= 0.6)
+                Divider().padding(.vertical, 4)
+                Text("Voice model").font(.headline)
+                HStack(spacing: 8) {
+                    if engine.speechReady {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                    Text("\(engine.currentVoiceModel?.name ?? "Parakeet") · \(engine.speechReady ? "Ready" : engine.speechStatusText)")
+                        .font(.callout)
+                }
+                Text("One-time download, about \(engine.currentVoiceModel?.downloadMB ?? 480) MB. Runs offline afterwards.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
     private var tryIt: some View {
-        VStack(spacing: 16) {
-            Text("Try it now").font(.system(size: 22, weight: .bold, design: .rounded))
-            Text("Click in the box, face the camera, then **hold \(engine.settings.dictationKey.label)** and mouth a short sentence like “see you at the meeting”. Release the key to type it.")
-                .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Try it now").font(.title2.bold())
+            Text("Click in the box, hold **\(engine.settings.dictationKey.label)**, say a sentence, then let go.")
             TextEditor(text: $tryText)
                 .font(.system(size: 15))
-                .scrollContentBackground(.hidden)
-                .padding(10)
                 .frame(height: 120)
-                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.accent, lineWidth: 1).opacity(0.5))
-            VStack(alignment: .leading, spacing: 6) {
-                tip("lightbulb", "Good light on your face helps more than anything else.")
-                tip("mouth", "Move your lips clearly, as if talking to someone across a room.")
-                tip("text.word.spacing", "Short sentences of 3 to 10 words work best.")
-            }
-            .frame(maxWidth: 480, alignment: .leading)
-            if !engine.modelReady {
-                Label(engine.modelStatus, systemImage: "hourglass").font(.system(size: 12)).foregroundStyle(.secondary)
+                .padding(8)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            Card(padding: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Cheat sheet").font(.headline)
+                    Cheat(keys: engine.settings.dictationKey.label, text: engine.settings.shortcutMode == .hold ? "Hold to dictate" : "Tap to start, tap to finish")
+                    Cheat(keys: "Esc", text: "Cancel")
+                    Cheat(keys: "⌥⇧V", text: "Paste the last dictation again")
+                    Cheat(keys: "Menu bar", text: "Lip learning progress, models and settings")
+                }
             }
         }
-    }
-
-    private func tip(_ symbol: String, _ text: String) -> some View {
-        Label(text, systemImage: symbol).font(.system(size: 12)).foregroundStyle(.secondary)
     }
 
     // MARK: Footer
 
     private var footer: some View {
         HStack {
-            HStack(spacing: 6) {
-                ForEach(0..<3) { i in
-                    Capsule().fill(i == page ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.15)))
-                        .frame(width: i == page ? 22 : 8, height: 8)
-                }
-            }
+            if step > 0 { Button("Back") { step -= 1 }.buttonStyle(QuietButtonStyle()) }
             Spacer()
-            if page > 0 { Button("Back") { page -= 1 }.buttonStyle(QuietButtonStyle()) }
-            Button(page == 2 ? "Done" : page == 0 ? "Get started" : "Continue") {
-                if page < 2 {
-                    page += 1
-                } else {
+            if step == 1 && granted.count < Permission.allCases.count {
+                Text("\(granted.count) of \(Permission.allCases.count) allowed").font(.caption).foregroundStyle(.secondary)
+            }
+            Button(step == steps.count - 1 ? "Start using SilentType" : "Continue") {
+                if step == steps.count - 1 {
                     engine.update { $0.finishedWelcome = true }
+                    engine.activate()
                     done()
+                } else {
+                    step += 1
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
             .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 18)
-        .background(.bar)
+        .padding(.horizontal, 40)
+        .padding(.vertical, 20)
     }
+
+    // MARK: Helpers
 
     private func refresh() {
         granted = Set(Permission.allCases.filter(\.isGranted))
         if granted.contains(.inputMonitoring) && !engine.hotkeyRunning { engine.activate() }
+    }
+
+    private func startCheck() {
+        guard Permission.camera.isGranted else { return }
+        engine.camera.onCheck = { c in Task { @MainActor in check = c } }
+        engine.camera.checking = true
+        try? engine.camera.start(deviceID: engine.settings.cameraID)
+    }
+
+    private func stopCheck() {
+        engine.camera.checking = false
+        engine.camera.onCheck = nil
+        engine.camera.stop()
+    }
+
+    private func restartCheck() {
+        stopCheck()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { startCheck() }
+    }
+}
+
+private struct StepBar: View {
+    let steps: [String]
+    let current: Int
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { i, name in
+                HStack(spacing: 6) {
+                    ZStack {
+                        Circle().fill(i <= current ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.1)))
+                        Text("\(i + 1)").font(.system(size: 11, weight: .bold)).foregroundStyle(i <= current ? .white : .secondary)
+                    }
+                    .frame(width: 22, height: 22)
+                    Text(name).font(.system(size: 12, weight: i == current ? .semibold : .regular))
+                        .foregroundStyle(i == current ? .primary : .secondary)
+                }
+                if i < steps.count - 1 { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 24, height: 1) }
+            }
+        }
+    }
+}
+
+private struct Feature: View {
+    let symbol: String, title: String, text: String
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol).font(.title3).frame(width: 28).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.headline)
+                Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: 480, alignment: .leading)
+    }
+}
+
+private struct Meter: View {
+    let label: String, value: Double, ok: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(label).font(.callout)
+                Spacer()
+                Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? Theme.green : .secondary)
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                    Capsule().fill(ok ? AnyShapeStyle(Theme.green) : AnyShapeStyle(Theme.amber))
+                        .frame(width: g.size.width * max(0.02, min(1, value)))
+                }
+            }
+            .frame(height: 6)
+        }
+        .frame(width: 260)
+    }
+}
+
+private struct Cheat: View {
+    let keys: String, text: String
+    var body: some View {
+        HStack {
+            Text(keys).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+                .frame(width: 110, alignment: .leading)
+            Text(text).font(.callout)
+        }
     }
 }

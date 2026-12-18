@@ -5,48 +5,56 @@
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-8B5CFF?style=flat-square">
   <img alt="Swift" src="https://img.shields.io/badge/Swift-native-FF6FB5?style=flat-square">
-  <img alt="On-device" src="https://img.shields.io/badge/lip%20reading-on--device-1A1440?style=flat-square">
+  <img alt="On-device" src="https://img.shields.io/badge/100%25-on--device-1A1440?style=flat-square">
   <img alt="MCP" src="https://img.shields.io/badge/AI%20agents-MCP%20%2B%20CLI-8B5CFF?style=flat-square">
 </p>
 
-**SilentType is silent dictation for the Mac.** Hold a key, mouth your words at the camera, let go, and the sentence appears at your cursor in any app. No microphone, no sound, nothing for the people around you to hear.
+**SilentType is dictation that learns to read your lips.** It starts as fast voice dictation: hold a key, talk, let go, and the text appears at your cursor in any app. Every time you dictate, it also learns how your lips move. After about 150–200 dictations it can read you without sound, and you switch the voice off.
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Hold the key, mouth your words, the text is typed for you" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="Hold the key, speak or mouth your words, the text is typed for you" width="100%">
 </p>
 
 ## Features
 
-- **Works everywhere you type.** Mail, Slack, Notes, your browser, your editor. Text goes in at the cursor.
-- **Private by design.** Lip reading runs on your Mac with Core ML. The camera is only on while you hold the key, and video is never saved or uploaded.
-- **Smart cleanup.** Lips can't tell *p*, *b* and *m* apart. A language model turns the raw guesses into the sentence you meant. Choose Apple Intelligence, a local model through Ollama, or Claude.
-- **Your vocabulary.** Teach it names, products and jargon. It also catches lip look-alikes, so "get hub" becomes **GitHub**.
-- **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary, tune settings and learn from your recent dictations.
+- **Fast voice dictation from day one.** Parakeet TDT v3 runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
+- **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
+- **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
+- **100% on device.** Speech, lip reading and cleanup all run on your Mac. Nothing is sent anywhere, and audio is never kept.
+- **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
+- **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
+- **Per-app writing style.** Casual in chat, formal in email, exact in code.
+- **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation.
+- **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    K["Hold the key"] --> C["Camera frames"]
-    C --> M["Mouth tracking<br/>(Apple Vision)"]
-    M --> L["Lip-reading model<br/>(Core ML, on-device)"]
-    L --> G["Top 5 guesses"]
-    G --> P["Cleanup<br/>Apple Intelligence · Ollama · Claude"]
-    V["Your vocabulary"] --> P
+    K["Hold the key"] --> A["Microphone"]
+    K --> C["Camera"]
+    A --> S["Parakeet v3<br/>(speech, on-device)"]
+    C --> M["Mouth clip<br/>(Apple Vision)"]
+    S --> P["Cleanup<br/>Apple Intelligence · Ollama"]
+    X["Screen context + vocabulary"] --> P
     P --> T["Typed at your cursor"]
+    S -. "label" .-> D["Lip learning<br/>(clips on this Mac)"]
+    M -.-> D
+    D -. "when you're ready" .-> L["Silent mode<br/>(lip reading, Core ML)"]
+    L --> P
 ```
 
-1. While you hold the key, SilentType finds your face, crops a steady 96×96 view of your mouth and samples it at 25 frames per second.
-2. A visual speech recognition network (a Conformer encoder with a Transformer decoder) reads the clip. A joint CTC and attention beam search produces the five most likely sentences.
-3. The cleanup engine picks and repairs the right one using context and your vocabulary, then SilentType pastes it and restores your clipboard.
+1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
+2. **Learning:** every 25 dictations SilentType tests the lip model on your latest clips and shows the score, for example "reads you 64%".
+3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, and cleanup fixes look-alike words using your vocabulary and screen.
 
-| Cleanup engine | Where it runs | Notes |
+| Model | Job | Runs on |
 |---|---|---|
-| **Automatic** | Best available | Ollama if running, then Apple Intelligence, then Claude |
-| **Apple Intelligence** | On device | Built into macOS 26, no setup |
-| **Ollama** | On device | Most accurate offline; `qwen3:4b-instruct` recommended |
-| **Claude** | Cloud | Claude Haiku 5.5; only text is sent, never video |
-| **Off** | On device | Best guess with basic punctuation |
+| **Parakeet TDT v3** (default) | Speech to text, 25 languages | Neural Engine |
+| **Parakeet TDT v2** | Speech to text, English | Neural Engine |
+| **Auto-AVSR VSR** | Lip reading | Core ML |
+| **Apple Intelligence** | Cleanup | On device, built into macOS 26 |
+| **Ollama `qwen3:4b-instruct`** | Cleanup | On device |
 
 ## Connect an AI agent
 

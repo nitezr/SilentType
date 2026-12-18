@@ -95,17 +95,33 @@ public struct Vocabulary: Codable, Equatable, Sendable {
 
     // MARK: Applying
 
-    /// Fixes first, then lip look-alikes of your words, then your capitalisation.
-    public func apply(to text: String) -> String {
+    /// Fixes first, then (for lip reading) look-alikes of your words, then your capitalisation.
+    public func apply(to text: String, lips: Bool = false) -> String {
         var out = text
         for r in replacements.sorted(by: { $0.heard.count > $1.heard.count }) {
             out = Self.replaceWhole(r.heard, with: r.write, in: out)
         }
-        out = LookAlike.correct(out, toward: words)
+        if lips { out = LookAlike.correct(out, toward: words) }
         for w in words {
             out = Self.replaceWhole(w, with: w, in: out)
         }
         return out
+    }
+
+    /// Learns a fix from a correction when exactly one short phrase changed, e.g.
+    /// "send it to pria" → "send it to Priya" adds `pria → Priya`. Returns true if a fix was added.
+    @discardableResult
+    public mutating func learn(from heard: String, corrected: String) -> Bool {
+        func tokens(_ s: String) -> [String] { s.split(whereSeparator: { $0.isWhitespace }).map { String($0).trimmingCharacters(in: .punctuationCharacters) } }
+        let a = tokens(heard), b = tokens(corrected)
+        guard !a.isEmpty, !b.isEmpty else { return false }
+        var start = 0
+        while start < min(a.count, b.count), a[start].lowercased() == b[start].lowercased() { start += 1 }
+        var endA = a.count, endB = b.count
+        while endA > start, endB > start, a[endA - 1].lowercased() == b[endB - 1].lowercased() { endA -= 1; endB -= 1 }
+        let from = a[start..<endA].joined(separator: " "), to = b[start..<endB].joined(separator: " ")
+        guard !from.isEmpty, !to.isEmpty, endA - start <= 3, endB - start <= 3, from.lowercased() != to.lowercased() else { return false }
+        return add(replacements: [Replacement(heard: from.lowercased(), write: to)]) > 0
     }
 
     static func replaceWhole(_ target: String, with replacement: String, in text: String) -> String {

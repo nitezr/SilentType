@@ -1,0 +1,660 @@
+import AppKit
+import SilentKit
+import SwiftUI
+
+/// The main window: a sidebar with everything SilentType does.
+struct MainWindow: View {
+    enum Page: String, CaseIterable, Identifiable {
+        case home, models, learning, vocabulary, writing, settings
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .home: return "Home"
+            case .models: return "Models"
+            case .learning: return "Lip learning"
+            case .vocabulary: return "Vocabulary"
+            case .writing: return "Writing style"
+            case .settings: return "Settings"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .home: return "house"
+            case .models: return "cpu"
+            case .learning: return "mouth"
+            case .vocabulary: return "character.book.closed"
+            case .writing: return "text.alignleft"
+            case .settings: return "gearshape"
+            }
+        }
+    }
+
+    @ObservedObject var engine: DictationEngine
+    @State var page: Page = .home
+
+    var body: some View {
+        NavigationSplitView {
+            List(Page.allCases, selection: $page) { p in
+                Label(p.title, systemImage: p.symbol).tag(p)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 220)
+            .safeAreaInset(edge: .bottom) { PrivacyBadge().padding(12) }
+        } detail: {
+            ScrollView {
+                Group {
+                    switch page {
+                    case .home: HomePage(engine: engine, go: { page = $0 })
+                    case .models: ModelsPage(engine: engine)
+                    case .learning: LearningPage(engine: engine)
+                    case .vocabulary: VocabularyView()
+                    case .writing: WritingPage(engine: engine)
+                    case .settings: SettingsPage(engine: engine)
+                    }
+                }
+                .padding(28)
+                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle(page.title)
+        }
+        .frame(minWidth: 820, minHeight: 600)
+    }
+}
+
+/// Always visible: the promise that nothing leaves the Mac.
+struct PrivacyBadge: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "lock.shield.fill").foregroundStyle(Theme.green)
+            Text("Everything runs on this Mac. Nothing is sent anywhere.")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+// MARK: - Home
+
+struct HomePage: View {
+    @ObservedObject var engine: DictationEngine
+    let go: (MainWindow.Page) -> Void
+    @State private var fix = ""
+    @State private var search = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .center, spacing: 20) {
+                ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy)
+                    .frame(width: 120, height: 120)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(headline).font(.system(size: 22, weight: .bold))
+                    Text(subline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Button("See lip learning") { go(.learning) }.buttonStyle(QuietButtonStyle())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "How you dictate", detail: engine.settings.inputMode.explanation)
+                Picker("", selection: Binding(get: { engine.settings.inputMode },
+                                              set: { m in engine.update { $0.inputMode = m } })) {
+                    ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 360)
+            }
+
+            Card {
+                HStack(spacing: 12) {
+                    Image(systemName: "keyboard").font(.title2).foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(engine.settings.shortcutMode == .hold
+                             ? "Hold **\(engine.settings.dictationKey.label)**, talk, let go."
+                             : "Tap **\(engine.settings.dictationKey.label)** to start, tap again to finish.")
+                        Text("⌥⇧V pastes the last dictation again · Esc cancels").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    StatusChip(text: engine.speechReady ? "Ready" : "Getting ready", color: engine.speechReady ? Theme.green : Theme.amber)
+                }
+            }
+
+            if let last = engine.last {
+                VStack(alignment: .leading, spacing: 8) {
+                    SectionTitle(title: "Last dictation", detail: "Wrong? Type what you meant. SilentType learns from it.")
+                    Card {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(last.text).textSelection(.enabled)
+                            HStack {
+                                TextField("Correct it…", text: $fix).textFieldStyle(.roundedBorder).onSubmit(saveFix)
+                                Button("Save fix", action: saveFix).buttonStyle(QuietButtonStyle()).disabled(fix.isEmpty)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "History", detail: "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy.")
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                let items = History.recent(limit: 200).reversed().filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
+                if items.isEmpty {
+                    Text("Nothing yet. Your dictations will show up here.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(items.prefix(30).enumerated()), id: \.offset) { _, d in
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(d.text, forType: .string)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(d.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(d.app ?? "").font(.caption).foregroundStyle(.secondary)
+                            Text(d.date, style: .time).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private var headline: String {
+        let n = engine.clipCount
+        if let acc = engine.learning.latest?.wordAccuracy, acc > 0 {
+            return "Reads your lips \(Int(acc * 100))%"
+        }
+        return n == 0 ? "Start dictating" : "Learning your lips"
+    }
+
+    private var subline: String {
+        let n = engine.clipCount
+        if n == 0 { return "Speak as usual. Every dictation also teaches SilentType how your lips move. Most people need \(Learning.typicalClipsNeeded)–200 dictations before going silent." }
+        return "\(n) dictations learned so far. Keep dictating by voice; you decide when to switch to silent."
+    }
+
+    private func saveFix() {
+        engine.correctLast(to: fix)
+        fix = ""
+    }
+}
+
+/// A ring that fills as clips are collected, with the latest lip accuracy inside.
+struct ReadinessRing: View {
+    let clips: Int
+    let accuracy: Double?
+
+    var body: some View {
+        let progress = min(1, Double(clips) / Double(Learning.typicalClipsNeeded))
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
+            Circle().trim(from: 0, to: progress)
+                .stroke(Theme.accentDiagonal, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                if let accuracy, accuracy > 0 {
+                    Text("\(Int(accuracy * 100))%").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text("lips").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("\(clips)").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text("of \(Learning.typicalClipsNeeded)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Models
+
+struct ModelsPage: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var tab: ModelInfo.Kind = .voice
+    @State private var ollamaReady = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
+                .foregroundStyle(.secondary)
+            Picker("", selection: $tab) {
+                Text("Voice").tag(ModelInfo.Kind.voice)
+                Text("Lips").tag(ModelInfo.Kind.lips)
+                Text("Cleanup").tag(ModelInfo.Kind.cleanup)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+
+            ForEach(models) { m in
+                ModelCard(model: m, status: status(m), inUse: inUse(m), use: use(m))
+            }
+        }
+        .task {
+            if let o = OllamaCleanup(settings: engine.settings) { ollamaReady = await o.isReady() }
+        }
+    }
+
+    private var models: [ModelInfo] {
+        switch tab {
+        case .voice: return ModelCatalog.voice
+        case .lips: return ModelCatalog.lips
+        case .cleanup: return ModelCatalog.cleanup
+        }
+    }
+
+    private func inUse(_ m: ModelInfo) -> Bool {
+        switch m.id {
+        case engine.settings.voiceModel: return true
+        case "auto-avsr-vsr": return engine.lipModelReady
+        case "my-lip-adapter": return engine.learning.adapterInstalled
+        case "apple-intelligence": return engine.settings.cleanup == .appleIntelligence
+            || (engine.settings.cleanup == .automatic && !ollamaReady && AppleIntelligenceCleanup.isAvailable)
+        case "ollama-qwen3-4b": return engine.settings.cleanup == .ollama || (engine.settings.cleanup == .automatic && ollamaReady)
+        default: return false
+        }
+    }
+
+    private func status(_ m: ModelInfo) -> String {
+        switch m.id {
+        case engine.settings.voiceModel: return engine.speechReady ? "Installed" : engine.speechStatusText
+        case "auto-avsr-vsr": return engine.lipModelReady ? "Installed" : "Not installed"
+        case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
+        case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
+        case "ollama-qwen3-4b": return ollamaReady ? "Running" : "Install Ollama, then run: ollama pull qwen3:4b-instruct"
+        default: return m.kind == .voice ? "Downloads when chosen" : ""
+        }
+    }
+
+    private func use(_ m: ModelInfo) -> (() -> Void)? {
+        switch m.kind {
+        case .voice: return m.id == engine.settings.voiceModel ? nil : { engine.update { $0.voiceModel = m.id } }
+        case .cleanup:
+            let target: CleanupEngine = m.id == "apple-intelligence" ? .appleIntelligence : .ollama
+            return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
+        case .lips: return nil
+        }
+    }
+}
+
+struct ModelCard: View {
+    let model: ModelInfo
+    let status: String
+    let inUse: Bool
+    let use: (() -> Void)?
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(model.name).font(.system(size: 15, weight: .semibold))
+                            ForEach(model.badges, id: \.self) { b in
+                                Text(b).font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Theme.violet.opacity(0.15), in: Capsule())
+                            }
+                        }
+                        Text("\(model.publisher) · \(model.bestFor)").font(.callout).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if inUse {
+                        StatusChip(text: "In use", color: Theme.green)
+                    } else if let use {
+                        Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
+                    }
+                }
+                HStack(spacing: 24) {
+                    Dots(label: "Speed", value: model.speed)
+                    Dots(label: "Accuracy", value: model.accuracy)
+                    Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB")
+                    Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
+                }
+                HStack(spacing: 24) {
+                    Fact(label: "Languages", value: model.languages)
+                    Fact(label: "Runs on", value: model.runsOn)
+                    Fact(label: "Licence", value: model.license)
+                }
+                Text(status).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct Dots: View {
+    let label: String
+    let value: Int
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 3) {
+                ForEach(1...5, id: \.self) { i in
+                    Circle().fill(i <= value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.12)))
+                        .frame(width: 7, height: 7)
+                }
+            }
+            .help(value == 0 ? "Measured after training" : "\(value) of 5")
+        }
+    }
+}
+
+struct Fact: View {
+    let label: String
+    let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.caption2).foregroundStyle(.secondary)
+            Text(value).font(.system(size: 12))
+        }
+    }
+}
+
+// MARK: - Lip learning
+
+struct LearningPage: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var confirmDelete = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 20) {
+                ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy).frame(width: 110, height: 110)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(engine.clipCount) dictations learned").font(.title2.bold())
+                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. That teaches it how your lips move. Audio is never kept.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("How well it reads your lips").font(.headline)
+                    if let latest = engine.learning.latest {
+                        Text("Right now SilentType gets **\(Int(latest.wordAccuracy * 100))%** of your words right from your lips alone (no sound, before cleanup), measured on your last \(min(20, engine.clipCount)) dictations.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        AccuracyChart(points: engine.learning.history)
+                            .frame(height: 90)
+                    } else {
+                        Text("Not measured yet. It checks itself every 25 dictations, or you can check now.").foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady)
+                        Spacer()
+                    }
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Going silent").font(.headline)
+                    Text(silentAdvice).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Switch to Silent") { engine.update { $0.inputMode = .silent } }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(engine.settings.inputMode == .silent || !engine.lipModelReady)
+                        Button("Try Whisper mode") { engine.update { $0.inputMode = .hybrid } }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(engine.settings.inputMode == .hybrid || !engine.lipModelReady)
+                        if engine.settings.inputMode != .voice {
+                            Button("Back to Voice") { engine.update { $0.inputMode = .voice } }.buttonStyle(QuietButtonStyle())
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    OptionRow(title: "Learn my lips", help: "Turns on the camera while you dictate by voice. Turn off to stop learning.") {
+                        Toggle("", isOn: Binding(get: { engine.settings.learnLips }, set: { v in engine.update { $0.learnLips = v } }))
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Stored on this Mac", help: "\(ByteCountFormatter.string(fromByteCount: Int64(ClipStore.bytes), countStyle: .file)) in ~/Library/Application Support/SilentType/LipClips") {
+                        Button("Delete all lip data", role: .destructive) { confirmDelete = true }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
+        }
+        .onAppear { engine.refreshLearning() }
+        .confirmationDialog("Delete all lip clips?", isPresented: $confirmDelete) {
+            Button("Delete", role: .destructive) { engine.deleteLipData() }
+        } message: {
+            Text("SilentType will start learning your lips from zero. This can't be undone.")
+        }
+    }
+
+    private var silentAdvice: String {
+        guard let acc = engine.learning.latest?.wordAccuracy else {
+            return "Silent mode works best after \(Learning.typicalClipsNeeded)–200 dictations. You can try it any time; you decide when it's good enough."
+        }
+        let pct = Int(acc * 100)
+        switch acc {
+        case ..<0.4: return "At \(pct)% it will still miss a lot. Keep dictating by voice for now, or try Whisper mode, which uses your voice and lips together."
+        case ..<0.7: return "At \(pct)% short phrases work well, and cleanup fixes many mistakes. Worth a try."
+        default: return "At \(pct)% SilentType reads you well. You're ready to go silent whenever you like."
+        }
+    }
+}
+
+struct AccuracyChart: View {
+    let points: [LipReadiness]
+    var body: some View {
+        GeometryReader { geo in
+            let shown = Array(points.suffix(20))
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                    VStack(spacing: 2) {
+                        RoundedRectangle(cornerRadius: 3).fill(Theme.accentDiagonal)
+                            .frame(height: max(3, (geo.size.height - 14) * p.wordAccuracy))
+                        Text("\(p.clips)").font(.system(size: 8)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 28)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+}
+
+// MARK: - Writing style
+
+struct WritingPage: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var running: [NSRunningApplication] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only, never stored.")
+                Card {
+                    OptionRow(title: "Use screen context", help: "Password fields and private apps are always skipped.") {
+                        Toggle("", isOn: Binding(get: { engine.settings.screenContext }, set: { v in engine.update { $0.screenContext = v } }))
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Style per app", detail: "How text is tidied in each app. Chat is casual, email is formal, code stays exact.")
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(apps, id: \.id) { app in
+                            HStack {
+                                if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
+                                Text(app.name)
+                                Spacer()
+                                Picker("", selection: styleBinding(app.id)) {
+                                    ForEach(AppStyle.allCases, id: \.self) { Text($0.label).tag($0) }
+                                }
+                                .labelsHidden().frame(width: 170)
+                                Toggle("Private", isOn: privateBinding(app.id)).toggleStyle(.checkbox)
+                                    .help("Never read screen context in this app")
+                            }
+                            .padding(.vertical, 6)
+                            Divider()
+                        }
+                    }
+                }
+                Text("Apps you have open, plus any you've set a style for. Everything else uses Standard.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
+    }
+
+    private struct AppRow { let id: String; let name: String; let icon: NSImage? }
+
+    private var apps: [AppRow] {
+        var rows: [String: AppRow] = [:]
+        for app in running { if let id = app.bundleIdentifier { rows[id] = AppRow(id: id, name: app.localizedName ?? id, icon: app.icon) } }
+        for id in engine.settings.appStyles.keys where rows[id] == nil {
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            rows[id] = AppRow(id: id, name: url?.deletingPathExtension().lastPathComponent ?? id,
+                              icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) })
+        }
+        return rows.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private func styleBinding(_ id: String) -> Binding<AppStyle> {
+        Binding(get: { OutputRules.style(for: id, settings: engine.settings) },
+                set: { v in engine.update { $0.appStyles[id] = v } })
+    }
+
+    private func privateBinding(_ id: String) -> Binding<Bool> {
+        Binding(get: { engine.settings.privateApps.contains(id) },
+                set: { v in engine.update { s in
+                    if v { if !s.privateApps.contains(id) { s.privateApps.append(id) } } else { s.privateApps.removeAll { $0 == id } }
+                } })
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsPage: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var cameras: [Camera.Device] = []
+    @State private var copied: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Shortcut", detail: "The key you use to dictate.")
+                Card {
+                    OptionRow(title: "Dictation key", help: "Pick a key you don't use for anything else.") {
+                        Picker("", selection: binding(\.dictationKey)) {
+                            ForEach(DictationKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 190)
+                    }
+                    Divider()
+                    OptionRow(title: "Mode", help: "Hold while you talk, or tap to start and tap again to finish.") {
+                        Picker("", selection: binding(\.shortcutMode)) {
+                            ForEach(ShortcutMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 190)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Camera", detail: "Used to learn and read your lips. On only while you dictate.")
+                Card {
+                    OptionRow(title: "Camera", help: "The Mac's built-in camera works best. iPhone cameras are never picked automatically.") {
+                        Picker("", selection: Binding(get: { engine.settings.cameraID ?? "" },
+                                                      set: { v in engine.update { $0.cameraID = v.isEmpty ? nil : v } })) {
+                            Text("Built-in (automatic)").tag("")
+                            ForEach(cameras) { Text($0.name).tag($0.id) }
+                        }.labelsHidden().frame(width: 220)
+                    }
+                    Divider()
+                    OptionRow(title: "Show the dictation pill", help: "A small pill at the bottom of the screen while you dictate.") {
+                        Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. On-device only.")
+                Card {
+                    OptionRow(title: "Cleanup engine", help: engine.settings.cleanup.explanation) {
+                        Picker("", selection: binding(\.cleanup)) {
+                            ForEach(CleanupEngine.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 190)
+                    }
+                    if engine.settings.cleanup != .appleIntelligence && engine.settings.cleanup != .off {
+                        Divider()
+                        OptionRow(title: "Ollama model", help: "Runs in the Ollama app on this Mac.") {
+                            TextField("", text: binding(\.ollamaModel)).textFieldStyle(.roundedBorder).frame(width: 190)
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "History", detail: "Your dictations, kept on this Mac so you can search them and fix mistakes.")
+                Card {
+                    OptionRow(title: "Keep history", help: "Turn off to keep nothing.") {
+                        Toggle("", isOn: binding(\.saveHistory)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Keep for", help: "Older dictations are deleted automatically.") {
+                        Picker("", selection: binding(\.historyDays)) {
+                            Text("1 day").tag(1); Text("7 days").tag(7); Text("30 days").tag(30); Text("Forever").tag(0)
+                        }.labelsHidden().frame(width: 120)
+                    }
+                    Divider()
+                    OptionRow(title: "Clear history", help: "Deletes every saved dictation.") {
+                        Button("Clear", role: .destructive) { History.clear() }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "AI agents", detail: "Let Claude or ChatGPT manage SilentType locally, like adding 200 words at once. They talk to the silenttype tool on this Mac.")
+                Card {
+                    OptionRow(title: "Claude Desktop", help: "Paste into Settings → Developer → Edit Config.") { copyButton("cd", AgentSetup.claudeDesktop) }
+                    Divider()
+                    OptionRow(title: "Claude Code", help: "Run in Terminal.") { copyButton("cc", AgentSetup.claudeCode) }
+                    Divider()
+                    OptionRow(title: "ChatGPT / Codex", help: "Run in Terminal.") { copyButton("cx", AgentSetup.codex) }
+                    Divider()
+                    OptionRow(title: "Command line", help: "Adds `silenttype` to your PATH.") { copyButton("tm", AgentSetup.terminal) }
+                }
+            }
+        }
+        .onAppear { cameras = Camera.devices() }
+    }
+
+    private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
+        Binding(get: { engine.settings[keyPath: path] }, set: { v in engine.update { $0[keyPath: path] = v } })
+    }
+
+    private func copyButton(_ id: String, _ text: String) -> some View {
+        Button(copied == id ? "Copied" : "Copy") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            copied = id
+        }
+        .buttonStyle(QuietButtonStyle())
+    }
+}
+
+/// Setup snippets for connecting AI assistants to the bundled `silenttype` tool.
+enum AgentSetup {
+    static var cliPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/silenttype").path }
+    static var claudeDesktop: String {
+        """
+        {
+          "mcpServers": {
+            "silenttype": { "command": "\(cliPath)", "args": ["mcp"] }
+          }
+        }
+        """
+    }
+    static var claudeCode: String { "claude mcp add --scope user silenttype -- \"\(cliPath)\" mcp" }
+    static var codex: String { "codex mcp add silenttype -- \"\(cliPath)\" mcp" }
+    static var terminal: String { "mkdir -p ~/.local/bin && ln -sf \"\(cliPath)\" ~/.local/bin/silenttype" }
+}

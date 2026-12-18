@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var watchers: Set<AnyCancellable> = []
     private var settingsWatch: Timer?
 
-    enum Screen { case welcome, settings, vocabulary }
+    enum Screen { case welcome, main }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         overlay = Overlay(engine: engine)
@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !self.engine.hotkeyRunning && Permission.inputMonitoring.isGranted { self.engine.activate() }
             }
         }
-        if !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) }
+        if !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) } else { show(.main) }
     }
 
     private func setUpStatusItem() {
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }))
 
         engine.$phase.receive(on: RunLoop.main).sink { [weak self] phase in
-            self?.statusItem.button?.image = MenuBarIcon.image(active: phase == .watching)
+            self?.statusItem.button?.image = MenuBarIcon.image(active: phase == .listening)
         }.store(in: &watchers)
     }
 
@@ -83,12 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = makeWindow(WelcomeView(engine: engine, done: { [weak self] in
                 self?.windows[.welcome]?.close()
             }), title: "Welcome to SilentType", hideTitle: true)
-        case .settings:
-            window = makeWindow(SettingsView(engine: engine, open: { [weak self] in self?.show($0) }),
-                                title: "SilentType Settings", hideTitle: false)
-        case .vocabulary:
-            window = makeWindow(VocabularyView(), title: "Vocabulary", hideTitle: false)
+        case .main:
+            window = makeWindow(MainWindow(engine: engine), title: "SilentType", hideTitle: false)
             window.styleMask.insert(.resizable)
+            window.setContentSize(NSSize(width: 900, height: 660))
         }
         windows[screen] = window
         window.center()

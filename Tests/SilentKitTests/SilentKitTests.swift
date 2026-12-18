@@ -9,13 +9,13 @@ final class VocabularyTests: XCTestCase {
 
     func testLookAlikeCatchesLipConfusions() {
         let v = Vocabulary(words: ["GitHub", "Kubernetes"])
-        XCTAssertEqual(v.apply(to: "push the changes to get hub"), "push the changes to GitHub")
-        XCTAssertEqual(v.apply(to: "deploy it on cooper netties"), "deploy it on Kubernetes")
+        XCTAssertEqual(v.apply(to: "push the changes to get hub", lips: true), "push the changes to GitHub")
+        XCTAssertEqual(v.apply(to: "deploy it on cooper netties", lips: true), "deploy it on Kubernetes")
     }
 
     func testLookAlikeLeavesOrdinaryWordsAlone() {
         let v = Vocabulary(words: ["GitHub"])
-        XCTAssertEqual(v.apply(to: "see you at the meeting"), "see you at the meeting")
+        XCTAssertEqual(v.apply(to: "see you at the meeting", lips: true), "see you at the meeting")
     }
 
     func testBulkImport() {
@@ -46,11 +46,14 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(s.cleanup, .ollama)
         XCTAssertFalse(s.showPreview)
         XCTAssertNotNil(s.set("cleanup", to: "gpt"))
+        XCTAssertNotNil(s.set("ollamaURL", to: "https://example.com"), "cleanup must stay on this Mac")
+        XCTAssertNil(s.set("ollamaURL", to: "http://127.0.0.1:11434"))
     }
 
     func testDecodesOldFilesWithMissingKeys() throws {
-        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"cleanup":"claude"}"#.utf8))
-        XCTAssertEqual(s.cleanup, .claude)
+        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"cleanup":"claude","claudeModel":"x"}"#.utf8))
+        XCTAssertEqual(s.cleanup, .automatic)
+        XCTAssertEqual(s.voiceModel, "parakeet-tdt-v3")
         XCTAssertEqual(s.dictationKey, .rightOption)
     }
 }
@@ -60,7 +63,25 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(RulesCleanup.format("see you at the meeting"), "See you at the meeting.")
     }
 
+    func testCasualDropsFinalStopAndCodeIsVerbatim() {
+        XCTAssertEqual(RulesCleanup.format("um see you soon", style: .casual), "See you soon")
+        XCTAssertEqual(RulesCleanup.format("git status", style: .code), "git status")
+    }
+
     func testTidyStripsQuotesAndLabels() {
         XCTAssertEqual(CleanupPrompt.tidy("\"Send me the deck.\""), "Send me the deck.")
+    }
+}
+
+final class LearningTests: XCTestCase {
+    func testWordAccuracy() {
+        XCTAssertEqual(Learning.wordAccuracy(reference: "send me the deck", hypothesis: "send me the deck"), 1, accuracy: 0.001)
+        XCTAssertEqual(Learning.wordAccuracy(reference: "send me the deck", hypothesis: "tend me the neck"), 0.5, accuracy: 0.001)
+    }
+
+    func testLearnsAFixFromACorrection() {
+        var v = Vocabulary()
+        XCTAssertTrue(v.learn(from: "ask pria about it", corrected: "ask Priya about it"))
+        XCTAssertEqual(v.apply(to: "ask pria"), "ask Priya")
     }
 }

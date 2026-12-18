@@ -3,48 +3,63 @@ import CoreGraphics
 import LipReader
 import SilentKit
 
-/// The whole dictation flow: hold the key → watch your lips → read them → tidy the text → type it.
+/// The whole dictation flow.
+/// Voice: hold the key → record your voice (and your lips) → Parakeet → tidy → type → keep the
+/// mouth clip, labelled with what you said, so SilentType learns your lips.
+/// Silent: hold the key → watch your lips → lip reader → tidy → type.
+/// Everything runs on this Mac.
 @MainActor
 final class DictationEngine: ObservableObject {
     enum Phase: Equatable {
         case idle
-        case watching          // key held, camera on
-        case reading           // lip model running
-        case polishing         // cleanup engine running
+        case listening
+        case transcribing
+        case polishing
         case typed(String)
         case problem(String)
     }
 
     @Published private(set) var phase: Phase = .idle
-    /// The latest mouth crop, so the preview can show what the camera sees.
+    @Published private(set) var level: Float = 0
     @Published private(set) var mouth: CGImage?
     @Published private(set) var faceVisible = false
-    @Published private(set) var modelStatus = "Loading the lip-reading model…"
-    @Published private(set) var modelReady = false
+    @Published private(set) var speechState: SpeechEngine.State = .notLoaded
+    @Published private(set) var lipModelReady = false
     @Published private(set) var lastEngine: String?
+    @Published private(set) var last: SilentKit.Dictation?
+    @Published private(set) var clipCount = ClipStore.count
     @Published var settings = SilentKit.Settings.load()
+    @Published private(set) var learning = Learning.load()
+    @Published private(set) var checkingLips = false
 
-    private let camera = Camera()
+    let camera = Camera()
+    private let audio = AudioRecorder()
+    private let speech = SpeechEngine()
     private let hotkey = Hotkey()
     private var reader: LipReader?
     private var clip = ClipBuilder()
     private var recording = false
     private var startedAt = Date()
+    private var snapshot: ScreenSnapshot?
+    private var cameraOn = false
     private var resetWork: DispatchWorkItem?
+    private var levelTimer: Timer?
 
     init() {
-        camera.onCrop = { [weak self] crop in
-            Task { @MainActor in self?.receive(crop) }
-        }
-        hotkey.onPress = { [weak self] in self?.begin() }
-        hotkey.onRelease = { [weak self] in self?.finish() }
-        hotkey.onCancel = { [weak self] in self?.cancel() }
-        loadModel()
+        camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
+        hotkey.onPress = { [weak self] in self?.keyDown() }
+        hotkey.onRelease = { [weak self] in self?.keyUp() }
+        hotkey.onCancel = { [weak self] in if self?.settings.shortcutMode == .hold { self?.cancel() } }
+        hotkey.onEscape = { [weak self] in self?.cancel() }
+        hotkey.onRepaste = { [weak self] in self?.repaste() }
+        loadSpeech()
+        loadLipModel()
     }
 
     var hotkeyRunning: Bool { hotkey.isRunning }
+    var speechReady: Bool { speechState == .ready }
+    var currentVoiceModel: ModelInfo? { ModelCatalog.voice.first { $0.id == settings.voiceModel } }
 
-    /// Starts listening for the key. Safe to call again after a permission is granted.
     func activate() {
         hotkey.key = settings.dictationKey
         if !hotkey.isRunning { hotkey.start() }
@@ -52,113 +67,256 @@ final class DictationEngine: ObservableObject {
     }
 
     func update(_ change: (inout SilentKit.Settings) -> Void) {
+        let oldModel = settings.voiceModel
         change(&settings)
         try? settings.save()
         hotkey.key = settings.dictationKey
+        if settings.voiceModel != oldModel { loadSpeech() }
     }
 
     /// Re-reads settings written by the `silenttype` command or an AI agent.
     func reloadSettings() {
         let fresh = SilentKit.Settings.load()
-        if fresh != settings { settings = fresh; hotkey.key = fresh.dictationKey }
+        guard fresh != settings else { return }
+        let oldModel = settings.voiceModel
+        settings = fresh
+        hotkey.key = fresh.dictationKey
+        if fresh.voiceModel != oldModel { loadSpeech() }
     }
 
-    // MARK: Model
+    // MARK: Models
 
-    static func modelFolder() -> URL? {
+    func loadSpeech() {
+        let id = settings.voiceModel
+        speechState = .downloading
+        Task {
+            let watcher = Task { @MainActor in
+                while !Task.isCancelled {
+                    self.speechState = await self.speech.state
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+            }
+            await speech.prepare(model: id)
+            watcher.cancel()
+            speechState = await speech.state
+            await speech.setVocabulary(Vocabulary.load().allTerms)
+        }
+    }
+
+    static func lipModelFolder() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let env = ProcessInfo.processInfo.environment["SILENTTYPE_MODELS"] { candidates.append(URL(fileURLWithPath: env)) }
         if let res = Bundle.main.resourceURL { candidates.append(res.appendingPathComponent("Models")) }
-        candidates.append(Store.folder.appendingPathComponent("Models"))
+        candidates.append(Store.modelsFolder)
         return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("vocab.txt").path) }
     }
 
-    private func loadModel() {
-        guard let folder = Self.modelFolder() else {
-            modelStatus = "Lip-reading model not found. Reinstall SilentType."
-            return
-        }
-        Task.detached(priority: .userInitiated) {
-            do {
-                let network = try CoreMLLipNetwork(folder: folder)
-                let reader = LipReader(network: network, tokens: network.tokens)
-                // Warm up so the first real dictation isn't slow.
-                _ = try? reader.read(MouthClip(pixels: [Float](repeating: 0, count: 10 * 88 * 88), frameCount: 10))
-                await MainActor.run {
-                    self.reader = reader
-                    self.modelReady = true
-                    self.modelStatus = "Ready"
-                }
-            } catch {
-                await MainActor.run { self.modelStatus = "Couldn't load the lip-reading model: \(error.localizedDescription)" }
+    private func loadLipModel() {
+        guard let folder = Self.lipModelFolder() else { return }
+        Task.detached(priority: .utility) {
+            guard let network = try? CoreMLLipNetwork(folder: folder) else { return }
+            let reader = LipReader(network: network, tokens: network.tokens)
+            await MainActor.run {
+                self.reader = reader
+                self.lipModelReady = true
             }
         }
     }
 
     // MARK: Flow
 
+    private func keyDown() {
+        if settings.shortcutMode == .tap {
+            recording ? finish() : begin()
+        } else {
+            begin()
+        }
+    }
+
+    private func keyUp() {
+        if settings.shortcutMode == .hold { finish() }
+    }
+
     private func begin() {
         guard phase == .idle || isFinished else { return }
         resetWork?.cancel()
-        guard modelReady else { show(.problem("Still loading the lip-reading model. Try again in a moment.")); return }
-        guard Permission.camera.isGranted else { show(.problem("SilentType needs camera access. Open Settings to grant it.")); return }
-        do {
-            try camera.start(deviceID: settings.cameraID)
-        } catch {
-            show(.problem(error.localizedDescription))
+        let mode = settings.inputMode
+        if mode != .silent {
+            guard Permission.microphone.isGranted else { show(.problem("SilentType needs the microphone. Open Settings to allow it.")); return }
+            guard speechReady else { show(.problem(speechStatusText)); return }
+        } else {
+            guard lipModelReady else { show(.problem("The lip model isn't installed yet.")); return }
+        }
+        snapshot = ScreenContext.capture(settings: settings)
+
+        let wantsCamera = mode != .voice || settings.learnLips
+        cameraOn = false
+        if wantsCamera && Permission.camera.isGranted {
+            do { try camera.start(deviceID: settings.cameraID); cameraOn = true } catch {
+                if mode == .silent { show(.problem(error.localizedDescription)); return }
+            }
+        } else if mode == .silent {
+            show(.problem("Silent mode needs the camera. Open Settings to allow it."))
             return
+        }
+        if mode != .silent {
+            do { try audio.start() } catch {
+                if cameraOn { camera.stop() }
+                show(.problem(error.localizedDescription))
+                return
+            }
         }
         clip.reset()
         mouth = nil
         faceVisible = false
         recording = true
         startedAt = Date()
-        phase = .watching
+        phase = .listening
+        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.level = self?.audio.level ?? 0 }
+        }
     }
 
     private func cancel() {
         guard recording else { return }
         recording = false
-        camera.stop()
+        levelTimer?.invalidate()
+        if cameraOn { camera.stop() }
+        if settings.inputMode != .silent { _ = audio.stop() }
         phase = .idle
     }
 
     private func finish() {
         guard recording else { return }
         recording = false
-        camera.stop()
-        let held = Date().timeIntervalSince(startedAt)
-        guard held >= 0.4 else { phase = .idle; return }   // a tap, not a dictation
-        guard clip.crops.count >= 8, let mouthClip = clip.build(), mouthClip.frameCount >= 8 else {
+        levelTimer?.invalidate()
+        level = 0
+        if cameraOn { camera.stop() }
+        let mode = settings.inputMode
+        let samples = mode == .silent ? [] : audio.stop()
+        guard Date().timeIntervalSince(startedAt) >= 0.35 else { phase = .idle; return }
+
+        let crops = clip
+        let lipClip = cameraOn && crops.crops.count >= 8 ? crops.build() : nil
+        let stored = settings.learnLips && mode != .silent && cameraOn ? crops.resampledFrames() : nil
+        let faceShare = Double(crops.crops.count) / max(1, Date().timeIntervalSince(startedAt) * 30)
+        if mode == .silent && lipClip == nil {
             show(.problem("I couldn't see your mouth. Face the camera in good light."))
             return
         }
-        phase = .reading
-        Self.saveDebugStrip(clip.crops)
-        let reader = self.reader!
+        phase = .transcribing
         let settings = self.settings
-        let app = NSWorkspace.shared.frontmostApplication?.localizedName
-        Task.detached(priority: .userInitiated) {
-            let guesses = ((try? reader.read(mouthClip)) ?? []).map(\.text).filter { !$0.isEmpty }
-            guard !guesses.isEmpty else {
-                await self.show(.problem("I couldn't make out any words. Try moving your lips a little more."))
+        let snapshot = self.snapshot
+        let reader = self.reader
+        let speech = self.speech
+
+        Task {
+            var raw: [String] = []
+            var source = CleanupRequest.Source.speech
+            if mode != .silent {
+                let text = (try? await speech.transcribe(samples)) ?? ""
+                if !text.isEmpty { raw.append(text) }
+            }
+            if mode != .voice, let reader, let lipClip {
+                let guesses = await Task.detached(priority: .userInitiated) {
+                    ((try? reader.read(lipClip)) ?? []).map(\.text).filter { !$0.isEmpty }
+                }.value
+                if mode == .silent || raw.isEmpty { source = .lips }
+                raw.append(contentsOf: guesses)
+            }
+            guard !raw.isEmpty else {
+                show(.problem(mode == .silent ? "I couldn't make out any words. Try moving your lips a little more."
+                                              : "I didn't hear anything. Check your microphone."))
                 return
             }
-            await MainActor.run { self.phase = .polishing }
+            phase = .polishing
             let vocabulary = Vocabulary.load()
-            let request = CleanupRequest(guesses: guesses, words: vocabulary.allTerms, appName: app)
-            let cleaned = await Cleanup.run(request, settings: settings, claudeKey: Keychain.claudeKey)
-            let text = vocabulary.apply(to: cleaned.text)
-            await MainActor.run {
-                self.lastEngine = cleaned.engine
-                guard !text.isEmpty else { self.show(.problem("Nothing to type.")); return }
-                Typer.type(text)
-                if settings.saveHistory {
-                    History.append(SilentKit.Dictation(guesses: guesses, text: text, engine: cleaned.engine, app: app))
-                }
-                self.show(.typed(text))
+            let style = OutputRules.style(for: snapshot?.bundleID, settings: settings)
+            let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot)
+            let cleaned = await Cleanup.run(request, settings: settings)
+            let text = style == .verbatim ? cleaned.text : vocabulary.apply(to: cleaned.text, lips: source == .lips)
+            lastEngine = cleaned.engine
+            guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
+            Typer.type(text)
+
+            // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
+            var clipID: String?
+            if let stored, faceShare > 0.6, source == .speech {
+                clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
+                                        label: RulesCleanup.format(raw[0], style: .verbatim), silent: false)?.id
+                clipCount = ClipStore.count
+                if clipCount % 25 == 0 { checkLipReadiness() }
             }
+            let record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
+                                             app: snapshot?.appName, clipID: clipID)
+            last = record
+            if settings.saveHistory { History.append(record, days: settings.historyDays) }
+            show(.typed(text))
+        }
+    }
+
+    /// Fix the last dictation: retype nothing, but remember the right text and learn from it.
+    func correctLast(to text: String) {
+        guard var record = last, !text.isEmpty else { return }
+        record.text = text
+        last = record
+        History.correct(date: record.date, to: text)
+        if let id = record.clipID { ClipStore.relabel(id, to: text) }
+        var vocabulary = Vocabulary.load()
+        if vocabulary.learn(from: record.raw.first ?? "", corrected: text) { try? vocabulary.save() }
+    }
+
+    /// Measures how well the lip model reads you on your most recent clips (lips only, no audio,
+    /// no cleanup). This is the number shown before you decide to switch to silent.
+    func checkLipReadiness() {
+        guard let reader, !checkingLips else { return }
+        let clips = Array(ClipStore.all().suffix(20))
+        guard !clips.isEmpty else { return }
+        checkingLips = true
+        let adapter = learning.adapterInstalled
+        let total = ClipStore.count
+        Task.detached(priority: .utility) {
+            var scores: [Double] = []
+            for clip in clips {
+                guard let frames = ClipStore.frames(clip),
+                      let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                      let best = (try? reader.read(input))?.first?.text else { continue }
+                scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
+            }
+            let accuracy = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
+            await MainActor.run {
+                var state = Learning.load()
+                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter))
+                Learning.save(state)
+                self.learning = state
+                self.checkingLips = false
+            }
+        }
+    }
+
+    func deleteLipData() {
+        ClipStore.deleteAll()
+        clipCount = 0
+        learning = Learning.load()
+    }
+
+    func refreshLearning() {
+        clipCount = ClipStore.count
+        learning = Learning.load()
+    }
+
+    private func repaste() {
+        guard let text = last?.text, !recording else { return }
+        Typer.type(text)
+    }
+
+    var speechStatusText: String {
+        switch speechState {
+        case .notLoaded, .downloading: return "Downloading the speech model (about \(currentVoiceModel?.downloadMB ?? 500) MB, once)…"
+        case .loading: return "Loading the speech model…"
+        case .ready: return "Ready"
+        case .failed(let why): return "Speech model problem: \(why)"
         }
     }
 
@@ -181,26 +339,6 @@ final class DictationEngine: ObservableObject {
         guard let crop else { return }
         clip.add(crop)
         mouth = Self.image(crop)
-    }
-
-    /// When a file named `debug` exists in the data folder, saves the last dictation's mouth crops
-    /// as one PNG strip (debug-last.png) so tracking problems can be seen.
-    static func saveDebugStrip(_ crops: [MouthCrop]) {
-        let folder = Store.folder
-        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent("debug").path), !crops.isEmpty else { return }
-        let side = MouthCrop.side, step = max(1, crops.count / 16)
-        let picked = stride(from: 0, to: crops.count, by: step).prefix(16).map { crops[$0] }
-        let width = side * picked.count
-        var strip = [UInt8](repeating: 0, count: width * side)
-        for (i, crop) in picked.enumerated() {
-            for y in 0..<side { for x in 0..<side { strip[y * width + i * side + x] = crop.pixels[y * side + x] } }
-        }
-        guard let provider = CGDataProvider(data: Data(strip) as CFData),
-              let image = CGImage(width: width, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: width,
-                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-        try? png.write(to: folder.appendingPathComponent("debug-last.png"))
     }
 
     static func image(_ crop: MouthCrop) -> CGImage? {
