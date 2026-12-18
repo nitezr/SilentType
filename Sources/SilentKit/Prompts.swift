@@ -1,0 +1,68 @@
+import Foundation
+
+/// A reusable instruction for the AI cleanup step, such as "Make it concise".
+public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var instruction: String
+
+    public init(id: String = UUID().uuidString, name: String, instruction: String) {
+        self.id = id
+        self.name = name
+        self.instruction = instruction
+    }
+
+    public static let builtIn: [PromptPreset] = [
+        PromptPreset(id: "grammar", name: "Fix grammar only",
+                     instruction: "Only fix grammar, spelling and punctuation. Do not reword anything."),
+        PromptPreset(id: "concise", name: "Make it concise",
+                     instruction: "Make it shorter and clearer. Keep every fact and request."),
+        PromptPreset(id: "bullets", name: "Bullet points",
+                     instruction: "Turn it into a short bulleted list, one idea per line, each line starting with \u{2022}."),
+        PromptPreset(id: "email", name: "Polished email",
+                     instruction: "Write it as a clear, friendly, professional email body. No subject line and no signature."),
+        PromptPreset(id: "ai-prompt", name: "Prompt for an AI",
+                     instruction: "Rewrite it as a clear, specific instruction for an AI assistant. Keep every requirement the person gave."),
+    ]
+}
+
+/// What to do with music and videos while you dictate.
+public enum MediaAction: String, Codable, CaseIterable, Sendable {
+    case pause, lower, keep
+
+    public var label: String {
+        switch self {
+        case .pause: return "Pause, then resume"
+        case .lower: return "Lower the volume"
+        case .keep: return "Leave it playing"
+        }
+    }
+}
+
+/// Drops spoken fillers (um, uh, erm, hmm) before cleanup, so even rules-only cleanup removes them.
+public enum Fillers {
+    public static let words = ["um", "uh", "erm", "er", "ah", "hmm", "mm"]
+
+    public static func remove(_ text: String) -> String {
+        var s = text
+        let rules: [(String, String)] = [
+            // um, umm, uh, uhh, erm, er, ah, hmm, mm, with an optional comma after
+            (#"(?i)(?<![\p{L}'])(?:u+m+|u+h+|e+r+m+|e+r+|a+h+|h+m+|m{2,})(?![\p{L}'])[,.]?"#, ""),
+            // ", you know," in the middle of a sentence
+            (#"(?i),\s*you know\s*,"#, ","),
+            (#"(?i)(?<![\p{L}])you know,\s*"#, ""),
+        ]
+        for (pattern, replacement) in rules {
+            s = s.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        s = s.replacingOccurrences(of: #"\s{2,}"#, with: " ", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\s+([,.;:!?])"#, with: "$1", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"^[\s,.;:]+"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #",([.!?])"#, with: "$1", options: .regularExpression)
+        s = s.trimmingCharacters(in: .whitespaces)
+        if let first = s.first, first.isLowercase, text.first?.isUppercase == true {
+            s = first.uppercased() + s.dropFirst()
+        }
+        return s
+    }
+}

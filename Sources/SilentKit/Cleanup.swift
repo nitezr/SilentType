@@ -50,13 +50,20 @@ public struct CleanupRequest: Sendable {
     public var words: [String]
     public var style: AppStyle
     public var screen: ScreenSnapshot?
+    /// The person's own instruction from a saved prompt, such as "Make it concise".
+    public var extra: String?
+    /// True when the person wants filler words kept.
+    public var keepFillers: Bool
 
-    public init(source: Source, candidates: [String], words: [String], style: AppStyle = .standard, screen: ScreenSnapshot? = nil) {
+    public init(source: Source, candidates: [String], words: [String], style: AppStyle = .standard, screen: ScreenSnapshot? = nil,
+                extra: String? = nil, keepFillers: Bool = false) {
         self.source = source
         self.candidates = candidates
         self.words = words
         self.style = style
         self.screen = screen
+        self.extra = extra
+        self.keepFillers = keepFillers
     }
 }
 
@@ -84,7 +91,12 @@ public enum CleanupPrompt {
     """
 
     public static func system(_ r: CleanupRequest) -> String {
-        (r.source == .speech ? speechSystem : lipsSystem) + "\n\n" + r.style.instruction
+        var s = (r.source == .speech ? speechSystem : lipsSystem) + "\n\n" + r.style.instruction
+        if r.keepFillers && r.source == .speech { s += "\nKeep filler words such as um and uh exactly where they were said." }
+        if let extra = r.extra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+            s += "\n\nThe person also asks: \(extra)\nStill reply with the finished text only."
+        }
+        return s
     }
 
     static func examples(_ source: CleanupRequest.Source) -> [(String, String)] {
