@@ -82,6 +82,17 @@ Model files are prepared once with `scripts/download-models.sh` and the tools in
 - Personalised lip model trained on your face
 - iPhone keyboard
 
+## Inspired by
+
+SilentType remixes ideas from four apps into one built for silent dictation:
+
+- [Lippy](https://github.com/farajgrow/lippy) – lip reading on the Mac, personal tuning
+- [Lipflow](https://github.com/amywork777/lipflow) – a native Swift + Core ML lip-reading app
+- [FluidVoice](https://github.com/altic-dev/FluidVoice) – on-device voice dictation with AI enhancement
+- [Hex](https://github.com/anomalyco/hex) – fast local dictation, vocabulary and per-app output rules
+
+Thanks to these projects for showing the way.
+
 ## License
 
 SilentType is released under the [MIT License](LICENSE). Third-party components are listed in [NOTICE](NOTICE).
