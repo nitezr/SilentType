@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage(PrefKey.ptt) private var keyRaw = PTTKey.rightOption.rawValue
     @AppStorage(PrefKey.camera) private var cameraID = "auto"
     @AppStorage(PrefKey.cleanup) private var cleanupRaw = CleanupChoice.automatic.rawValue
+    @AppStorage(PrefKey.ollamaModel) private var ollamaModel = OllamaAPI.defaultModel
+    @State private var ollamaModels: [String] = []
     @AppStorage(PrefKey.showLiveWords) private var showLiveWords = true
     @AppStorage(PrefKey.saveClips) private var saveClips = false
     @AppStorage(PrefKey.shareUsage) private var shareUsage = true
@@ -22,6 +24,10 @@ struct SettingsView: View {
     @State private var keyMessage = ""
 
     private var cleanup: CleanupChoice { CleanupChoice(rawValue: cleanupRaw) ?? .automatic }
+    /// The installed models, plus the saved one if it isn't installed (so the picker shows it).
+    private var modelChoices: [String] {
+        ollamaModels.contains(ollamaModel) ? ollamaModels : [ollamaModel] + ollamaModels
+    }
 
     var body: some View {
         Form {
@@ -47,6 +53,29 @@ struct SettingsView: View {
                     }
                 }
                 LabeledContent("In use", value: Cleaner.summary(for: cleanup))
+                if cleanup == .ollama {
+                    LabeledContent("Ollama model") {
+                        HStack(spacing: Space.xs) {
+                            if ollamaModels.isEmpty {
+                                TextField("Model", text: $ollamaModel, prompt: Text(OllamaAPI.defaultModel))
+                                    .labelsHidden()
+                                    .frame(width: 168)
+                            } else {
+                                Picker("Ollama model", selection: $ollamaModel) {
+                                    ForEach(modelChoices, id: \.self) { Text($0).tag($0) }
+                                }
+                                .labelsHidden()
+                                .frame(width: 200)
+                            }
+                        }
+                    }
+                    .task { ollamaModels = await OllamaClient.models() }
+                    if ollamaModels.isEmpty {
+                        Text("Ollama isn't running. Install it from ollama.com, then run "
+                             + "`ollama pull \(OllamaAPI.defaultModel)`.")
+                            .font(.callout).foregroundStyle(Palette.amber)
+                    }
+                }
                 if hasClaudeKey {
                     LabeledContent("Claude API key") {
                         HStack(spacing: Space.xs) {
@@ -77,7 +106,7 @@ struct SettingsView: View {
             } header: {
                 Text("Text Cleanup")
             } footer: {
-                SectionNote("Apple Intelligence runs on this Mac. With Claude, only the lip reader's guesses "
+                SectionNote("Apple Intelligence and Ollama run on this Mac. With Claude, only the lip reader's guesses "
                             + "(text, never video) are sent to Anthropic. Off uses offline rules.")
             }
 

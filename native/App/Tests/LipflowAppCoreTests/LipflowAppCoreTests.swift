@@ -142,6 +142,27 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(CleanupBackend.resolve(.automatic, appleAvailable: false, hasClaudeKey: false), .basic)
         XCTAssertEqual(CleanupBackend.resolve(.claude, appleAvailable: true, hasClaudeKey: false), .basic)
         XCTAssertEqual(CleanupBackend.resolve(.off, appleAvailable: true, hasClaudeKey: true), .basic)
+        XCTAssertEqual(CleanupBackend.resolve(.ollama, appleAvailable: true, hasClaudeKey: true, ollamaUp: true), .ollama)
+        XCTAssertEqual(CleanupBackend.resolve(.ollama, appleAvailable: true, hasClaudeKey: true, ollamaUp: false), .basic)
+        XCTAssertEqual(CleanupBackend.resolve(.automatic, appleAvailable: false, hasClaudeKey: false, ollamaUp: true), .basic)
+    }
+
+    func testOllamaRequestAndReply() throws {
+        let body = OllamaAPI.body(model: "qwen3:4b", system: "SYS", prompt: "Candidates:\n1. HELLO")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["model"] as? String, "qwen3:4b")
+        XCTAssertEqual(json["stream"] as? Bool, false)
+        XCTAssertEqual(json["think"] as? Bool, false)
+        let messages = try XCTUnwrap(json["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
+
+        let reply = #"{"message":{"role":"assistant","content":"<think>hmm\nok</think>\nHi Priya, can we meet at 4:30?"}}"#
+        XCTAssertEqual(OllamaAPI.text(fromResponse: Data(reply.utf8)), "Hi Priya, can we meet at 4:30?")
+        XCTAssertNil(OllamaAPI.text(fromResponse: Data(#"{"message":{"content":"  "}}"#.utf8)))
+        XCTAssertNil(OllamaAPI.text(fromResponse: Data("not json".utf8)))
+
+        let tags = #"{"models":[{"name":"qwen3:4b"},{"name":"gemma3:4b"}]}"#
+        XCTAssertEqual(OllamaAPI.modelNames(fromTags: Data(tags.utf8)), ["gemma3:4b", "qwen3:4b"])
     }
 
     func testClaudeRequestAndResponse() throws {

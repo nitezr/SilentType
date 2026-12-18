@@ -10,7 +10,8 @@ import FoundationModels
 /// 1. Apple Intelligence (macOS 26, on device) with the small prompt, kept to the lip reader's own
 ///    words (`within_guesses`, at most one word changed), as the Python app does for small models.
 /// 2. Claude, when you saved an API key: raw HTTPS, 10 s timeout.
-/// 3. The offline rules (`basic_cleanup`): always the fallback, so a dictation is never lost.
+/// 3. Ollama, a local server on this Mac, when you pick it (Settings → Cleanup → Ollama).
+/// 4. The offline rules (`basic_cleanup`): always the fallback, so a dictation is never lost.
 final class Cleaner: @unchecked Sendable {
     struct Output {
         let text: String
@@ -19,7 +20,8 @@ final class Cleaner: @unchecked Sendable {
     }
 
     static func backend(for choice: CleanupChoice) -> CleanupBackend {
-        CleanupBackend.resolve(choice, appleAvailable: AppleCleanup.isAvailable, hasClaudeKey: ClaudeKey.isSet)
+        CleanupBackend.resolve(choice, appleAvailable: AppleCleanup.isAvailable, hasClaudeKey: ClaudeKey.isSet,
+                               ollamaUp: choice == .ollama && OllamaClient.isUp)
     }
 
     /// For the menu: "Automatic · Apple Intelligence".
@@ -28,7 +30,7 @@ final class Cleaner: @unchecked Sendable {
         switch choice {
         case .automatic: return "Automatic · \(resolved.title)"
         case .off: return "Off · basic rules"
-        case .apple, .claude:
+        case .apple, .claude, .ollama:
             return resolved == .basic ? "\(choice.title) unavailable · basic rules" : choice.title
         }
     }
@@ -40,6 +42,7 @@ final class Cleaner: @unchecked Sendable {
         switch backend(for: Prefs.cleanup) {
         case .apple: AppleCleanup.prepare(instructions: Prompts.smallInstructions)
         case .claude: ClaudeClient.warmUp()
+        case .ollama: OllamaClient.warmUp(model: Prefs.ollamaModel)
         case .basic: break
         }
     }
@@ -57,6 +60,10 @@ final class Cleaner: @unchecked Sendable {
         case .claude:
             text = claude(candidates, context: context, words: words)
             used = "claude (\(ClaudeAPI.model))"
+        case .ollama:
+            let model = Prefs.ollamaModel
+            text = ollama(candidates, context: context, words: words, model: model)
+            used = "ollama (\(model))"
         case .basic:
             break
         }
@@ -85,6 +92,92 @@ final class Cleaner: @unchecked Sendable {
         let prompt = Prompts.user(candidates: candidates, context: context, words: words)
         return waitFor(timeout: ClaudeAPI.timeout + 1) {
             await ClaudeClient.complete(system: Prompts.system, prompt: prompt, apiKey: key)
+        }
+    }
+}
+
+extension Cleaner {
+    /// The full prompt, like Claude gets: a 4B+ local model follows it well enough, and the
+    /// Python app sends Ollama the same one.
+    fileprivate func ollama(_ candidates: [String], context: String, words: [String], model: String) -> String? {
+        let prompt = Prompts.user(candidates: candidates, context: context, words: words)
+        guard let reply = waitFor(timeout: OllamaAPI.timeout + 1, {
+            await OllamaClient.complete(model: model, system: Prompts.system, prompt: prompt)
+        }) else { return nil }
+        let out = TextRules.firstLine(of: reply)
+        guard !out.isEmpty, !TextRules.isAllUpper(out) else {
+            Log.cleanup.info("ollama: reply rejected, using basic rules")
+            return nil
+        }
+        return out
+    }
+}
+
+/// A local Ollama server (https://ollama.com). Only text is sent, to 127.0.0.1.
+enum OllamaClient {
+    private static let lock = NSLock()
+    private static var lastCheck: (at: Date, up: Bool)?
+
+    /// Whether the server answers, checked at most every 10 s (a 0.4 s request) so the menu and
+    /// each dictation don't wait on it.
+    static var isUp: Bool {
+        lock.lock()
+        if let last = lastCheck, Date().timeIntervalSince(last.at) < 10 {
+            lock.unlock()
+            return last.up
+        }
+        lock.unlock()
+        let up = ping()
+        lock.lock()
+        lastCheck = (Date(), up)
+        lock.unlock()
+        return up
+    }
+
+    private static func ping() -> Bool {
+        let request = URLRequest(url: OllamaAPI.tagsEndpoint, timeoutInterval: 0.4)
+        final class Result: @unchecked Sendable { var ok = false }
+        let result = Result()
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            result.ok = (response as? HTTPURLResponse)?.statusCode == 200
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 0.6)
+        return result.ok
+    }
+
+    /// The installed models, for Settings (empty when the server isn't running).
+    static func models() async -> [String] {
+        let request = URLRequest(url: OllamaAPI.tagsEndpoint, timeoutInterval: 1)
+        guard let (data, _) = try? await URLSession.shared.data(for: request) else { return [] }
+        return OllamaAPI.modelNames(fromTags: data)
+    }
+
+    /// Loads the model while you mouth, so the first cleanup doesn't wait for it.
+    static func warmUp(model: String) {
+        var request = URLRequest(url: OllamaAPI.generateEndpoint, timeoutInterval: 5)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = OllamaAPI.warmUpBody(model: model)
+        URLSession.shared.dataTask(with: request).resume()
+    }
+
+    static func complete(model: String, system: String, prompt: String) async -> String? {
+        var request = URLRequest(url: OllamaAPI.chatEndpoint, timeoutInterval: OllamaAPI.timeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.httpBody = OllamaAPI.body(model: model, system: system, prompt: prompt)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                Log.cleanup.error("ollama: HTTP \(http.statusCode, privacy: .public)")
+                return nil
+            }
+            return OllamaAPI.text(fromResponse: data)
+        } catch {
+            Log.cleanup.error("ollama: \(error.localizedDescription, privacy: .public)")
+            return nil
         }
     }
 }

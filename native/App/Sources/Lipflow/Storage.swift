@@ -5,6 +5,7 @@ enum PrefKey {
     static let ptt = "pttKey"
     static let camera = "cameraID"
     static let cleanup = "cleanup"
+    static let ollamaModel = "ollamaModel"
     static let showLiveWords = "showLiveWords"
     static let saveClips = "saveClips"
     static let onboarded = "onboarded"
@@ -25,6 +26,7 @@ enum Prefs {
             PrefKey.ptt: PTTKey.rightOption.rawValue,
             PrefKey.camera: "auto",
             PrefKey.cleanup: CleanupChoice.automatic.rawValue,
+            PrefKey.ollamaModel: OllamaAPI.defaultModel,
             PrefKey.showLiveWords: true,
             PrefKey.saveClips: false,
             PrefKey.onboarded: false,
@@ -44,6 +46,12 @@ enum Prefs {
 
     static var cleanup: CleanupChoice {
         CleanupChoice(rawValue: defaults.string(forKey: PrefKey.cleanup) ?? "") ?? .automatic
+    }
+
+    /// The Ollama model for cleanup, e.g. "qwen3:4b" or "gemma3:4b".
+    static var ollamaModel: String {
+        let name = defaults.string(forKey: PrefKey.ollamaModel)?.trimmingCharacters(in: .whitespaces) ?? ""
+        return name.isEmpty ? OllamaAPI.defaultModel : name
     }
 
     static var showLiveWords: Bool { defaults.bool(forKey: PrefKey.showLiveWords) }

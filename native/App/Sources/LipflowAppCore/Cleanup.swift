@@ -9,6 +9,7 @@ public enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
     case automatic = "auto"
     case apple
     case claude
+    case ollama
     case off
 
     public var id: String { rawValue }
@@ -18,6 +19,7 @@ public enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
         case .automatic: return "Automatic"
         case .apple: return "Apple Intelligence"
         case .claude: return "Claude"
+        case .ollama: return "Ollama (local)"
         case .off: return "Off (basic rules)"
         }
     }
@@ -27,23 +29,28 @@ public enum CleanupChoice: String, CaseIterable, Identifiable, Sendable {
 public enum CleanupBackend: String, Sendable {
     case apple
     case claude
+    case ollama
     case basic
 
     public var title: String {
         switch self {
         case .apple: return "Apple Intelligence"
         case .claude: return "Claude"
+        case .ollama: return "Ollama"
         case .basic: return "basic rules"
         }
     }
 
     /// Automatic: Apple Intelligence where available, else Claude if you saved a key, else the
-    /// offline rules. A backend you picked that can't run falls back to the offline rules.
-    public static func resolve(_ choice: CleanupChoice, appleAvailable: Bool, hasClaudeKey: Bool) -> CleanupBackend {
+    /// offline rules. Ollama is used only when you pick it (as in the Python app), and only while
+    /// its server answers. A backend you picked that can't run falls back to the offline rules.
+    public static func resolve(_ choice: CleanupChoice, appleAvailable: Bool, hasClaudeKey: Bool,
+                               ollamaUp: Bool = false) -> CleanupBackend {
         switch choice {
         case .automatic: return appleAvailable ? .apple : (hasClaudeKey ? .claude : .basic)
         case .apple: return appleAvailable ? .apple : .basic
         case .claude: return hasClaudeKey ? .claude : .basic
+        case .ollama: return ollamaUp ? .ollama : .basic
         case .off: return .basic
         }
     }
@@ -381,5 +388,56 @@ public enum ClaudeAPI {
               let text = block["text"] as? String else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+}
+
+/// A local Ollama server (`_ollama` in cleanup.py): POST /api/chat on 127.0.0.1:11434, no streaming,
+/// thinking off, temperature 0. Only text goes to it, and it never leaves this Mac.
+public enum OllamaAPI {
+    public static let base = URL(string: "http://127.0.0.1:11434")!
+    public static var chatEndpoint: URL { base.appendingPathComponent("api/chat") }
+    public static var tagsEndpoint: URL { base.appendingPathComponent("api/tags") }
+    public static var generateEndpoint: URL { base.appendingPathComponent("api/generate") }
+    public static let defaultModel = "qwen3:4b"
+    public static let timeout: Double = 20
+
+    public static func body(model: String, system: String, prompt: String) -> Data {
+        let json: [String: Any] = [
+            "model": model,
+            "stream": false,
+            "think": false,
+            "messages": [
+                ["role": "system", "content": system],
+                ["role": "user", "content": prompt],
+            ],
+            "options": ["temperature": 0],
+        ]
+        return (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// Loads the model into memory ahead of the first dictation (an empty /api/generate request).
+    public static func warmUpBody(model: String) -> Data {
+        let json: [String: Any] = ["model": model, "keep_alive": "30m"]
+        return (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
+    }
+
+    /// The reply's text with any <think>…</think> removed, or nil when empty or unexpected.
+    public static func text(fromResponse data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let reply = object as? [String: Any],
+              let message = reply["message"] as? [String: Any],
+              let content = message["content"] as? String else { return nil }
+        let stripped = content.replacingOccurrences(of: "<think>[\\s\\S]*?</think>", with: "",
+                                                    options: .regularExpression)
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// The model names an /api/tags reply lists (e.g. "qwen3:4b"), for Settings.
+    public static func modelNames(fromTags data: Data) -> [String] {
+        guard let object = try? JSONSerialization.jsonObject(with: data),
+              let reply = object as? [String: Any],
+              let models = reply["models"] as? [[String: Any]] else { return [] }
+        return models.compactMap { $0["name"] as? String }.sorted()
     }
 }
