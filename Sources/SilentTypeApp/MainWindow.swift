@@ -256,6 +256,7 @@ struct ModelsPage: View {
     @State private var ollamaReady = false
     @State private var ollamaModels: [String] = []
     @State private var keys: Set<String> = []
+    @StateObject private var downloads = VoiceDownloads()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -269,7 +270,8 @@ struct ModelsPage: View {
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
 
             ForEach(models) { m in
-                ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m), use: use(m)) {
+                ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m),
+                          download: download(m), progress: downloads.progress[m.id], use: use(m)) {
                     if let account = account(m) {
                         Divider().padding(.vertical, 2)
                         KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
@@ -282,6 +284,11 @@ struct ModelsPage: View {
             ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
             ollamaReady = !ollamaModels.isEmpty
         }
+    }
+
+    private func download(_ m: ModelInfo) -> (() -> Void)? {
+        guard m.kind == .voice, m.available, m.id != engine.settings.voiceModel, !downloads.installed.contains(m.id) else { return nil }
+        return { downloads.download(m.id) }
     }
 
     private var models: [ModelInfo] {
@@ -331,7 +338,7 @@ struct ModelsPage: View {
 
     private func status(_ m: ModelInfo) -> String {
         switch m.id {
-        case engine.settings.voiceModel: return engine.speechReady ? "Installed" : engine.speechStatusText
+        case engine.settings.voiceModel: return engine.speechReady ? "On this Mac" : engine.speechStatusText
         case "auto-avsr-vsr": return engine.lipModelReady ? "Installed" : "Not installed"
         case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
@@ -340,13 +347,18 @@ struct ModelsPage: View {
         case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         default:
             guard m.kind == .voice else { return "" }
-            return m.available ? "Downloads once when you choose it (\(m.downloadMB) MB)" : "Coming soon to SilentType"
+            guard m.available else { return "Coming soon to SilentType" }
+            if let p = downloads.progress[m.id] { return "Downloading\u{2026} \(Int(p * 100))%" }
+            if let e = downloads.failures[m.id] { return "Download failed: \(e)" }
+            return downloads.installed.contains(m.id) ? "On this Mac. Ready to use." : "Not downloaded yet"
         }
     }
 
     private func use(_ m: ModelInfo) -> (() -> Void)? {
         switch m.kind {
-        case .voice: return m.id == engine.settings.voiceModel || !m.available ? nil : { engine.update { $0.voiceModel = m.id } }
+        case .voice:
+            guard m.available, m.id != engine.settings.voiceModel, downloads.installed.contains(m.id) else { return nil }
+            return { engine.update { $0.voiceModel = m.id } }
         case .cleanup:
             let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
             return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
@@ -360,6 +372,8 @@ struct ModelCard<Extra: View>: View {
     let status: String
     let inUse: Bool
     var needsKey = false
+    var download: (() -> Void)? = nil
+    var progress: Double? = nil
     let use: (() -> Void)?
     @ViewBuilder var extra: Extra
 
@@ -386,6 +400,19 @@ struct ModelCard<Extra: View>: View {
                             StatusChip(text: "In use", color: Theme.green)
                         } else if needsKey {
                             StatusChip(text: "Needs key", color: .orange)
+                        } else if let progress {
+                            HStack(spacing: 8) {
+                                ProgressView(value: progress).frame(width: 110)
+                                Text("\(Int(progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                    .frame(width: 34, alignment: .trailing)
+                            }
+                            .padding(.top, 8)
+                        } else if let download {
+                            HStack(spacing: 8) {
+                                Button("Download", action: download).controlSize(.large)
+                                Button("Use") {}.buttonStyle(PrimaryButtonStyle()).disabled(true).opacity(0.4)
+                                    .help("Download the model first")
+                            }
                         } else if let use {
                             Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
                         }
@@ -394,15 +421,10 @@ struct ModelCard<Extra: View>: View {
                 }
                 Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 14) {
                     GridRow {
-                        Dots(label: "Speed", value: model.speed).frame(width: 150, alignment: .leading)
-                        Dots(label: "Accuracy", value: model.accuracy).frame(width: 130, alignment: .leading)
-                        Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB").frame(width: 110, alignment: .leading)
-                        Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
-                    }
-                    GridRow {
+                        Dots(label: "Speed", value: model.speed).frame(width: 110, alignment: .leading)
+                        Dots(label: "Accuracy", value: model.accuracy).frame(width: 110, alignment: .leading)
+                        Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB").frame(width: 100, alignment: .leading)
                         Fact(label: "Languages", value: model.languages)
-                        Fact(label: "Runs on", value: model.runsOn)
-                        Fact(label: "Licence", value: model.license).gridCellColumns(2)
                     }
                 }
                 if !status.isEmpty {
