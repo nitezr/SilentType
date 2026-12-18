@@ -108,6 +108,34 @@ struct PrivacyBadge: View {
     }
 }
 
+/// Shown when macOS won't let SilentType press ⌘V (macOS 27.3 keeps this as its own grant).
+struct PasteBlockedBanner: View {
+    var body: some View {
+        if AXIsProcessTrusted() && !Typer.canPostKeys {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber).font(.title3)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("macOS isn't letting SilentType paste").font(.headline)
+                    Text("Your words are copied, so ⌘V works. To paste by itself: open System Settings → Privacy & Security → System & App Protection Override, turn SilentType on for all apps, then restart SilentType.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Button("Open System Settings") {
+                            _ = CGRequestPostEventAccess()
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(url) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("Restart SilentType") { Permission.relaunch() }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
+}
+
 // MARK: - Home
 
 struct HomePage: View {
@@ -120,6 +148,7 @@ struct HomePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            PasteBlockedBanner()
             HStack(alignment: .center, spacing: 20) {
                 ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy)
                     .frame(width: 120, height: 120)
@@ -630,6 +659,7 @@ struct SettingsPage: View {
 
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: 22) {
+            PasteBlockedBanner()
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "General", detail: "How SilentType starts.")
                 Card {

@@ -4,7 +4,7 @@ import ApplicationServices
 
 /// The macOS permissions SilentType needs, and how to ask for each.
 enum Permission: String, CaseIterable, Identifiable {
-    case microphone, camera, inputMonitoring, accessibility
+    case microphone, camera, inputMonitoring, accessibility, paste
 
     var id: String { rawValue }
 
@@ -14,6 +14,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .camera: return "Camera"
         case .inputMonitoring: return "Input Monitoring"
         case .accessibility: return "Accessibility"
+        case .paste: return "Paste into apps"
         }
     }
 
@@ -23,6 +24,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .camera: return "camera.fill"
         case .inputMonitoring: return "keyboard.fill"
         case .accessibility: return "text.cursor"
+        case .paste: return "doc.on.clipboard"
         }
     }
 
@@ -31,7 +33,8 @@ enum Permission: String, CaseIterable, Identifiable {
         case .microphone: return "To hear you while you dictate. Audio is turned into text on this Mac and never saved or sent."
         case .camera: return "To learn and read your lips. Only small grey mouth pictures are kept, on this Mac."
         case .inputMonitoring: return "To notice when you hold the dictation key. SilentType ignores every other key."
-        case .accessibility: return "To type the finished text into the app you're using."
+        case .accessibility: return "To read the text around your cursor and the app you're in."
+        case .paste: return "To press ⌘V for you. Turn SilentType on in System & App Protection Override, then restart SilentType."
         }
     }
 
@@ -41,6 +44,7 @@ enum Permission: String, CaseIterable, Identifiable {
         case .camera: return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
         case .inputMonitoring: return CGPreflightListenEventAccess()
         case .accessibility: return AXIsProcessTrusted()
+        case .paste: return Typer.canPostKeys
         }
     }
 
@@ -67,7 +71,20 @@ enum Permission: String, CaseIterable, Identifiable {
         case .accessibility:
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             if !AXIsProcessTrustedWithOptions(options) { openSettings("Privacy_Accessibility") }
+        case .paste:
+            if !CGRequestPostEventAccess() { openSettings("Privacy_Accessibility") }
         }
+    }
+
+    /// Quits and reopens SilentType. macOS only re-reads some grants (like posting key
+    /// presses) when an app starts.
+    static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        try? task.run()
+        NSApp.terminate(nil)
     }
 
     private func openSettings(_ anchor: String) {

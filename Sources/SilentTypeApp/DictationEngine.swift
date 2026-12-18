@@ -29,6 +29,8 @@ final class DictationEngine: ObservableObject {
     /// Shown in the pill after typing when cleanup failed or fell back.
     @Published private(set) var cleanupNote: String?
     @Published private(set) var last: SilentKit.Dictation?
+    /// macOS refused the last paste (missing System & App Protection Override grant).
+    @Published private(set) var pasteBlocked = false
     @Published private(set) var clipCount = ClipStore.count
     @Published var settings = SilentKit.Settings.load()
     @Published private(set) var learning = Learning.load()
@@ -346,9 +348,7 @@ final class DictationEngine: ObservableObject {
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
-            if !Typer.type(text) {
-                show(.problem("Copied. Press ⌘V to paste. Allow Accessibility for SilentType to paste automatically."))
-            }
+            let pasted = pasteResult(Typer.type(text))
             UsageStats.record(text: text, seconds: spoken)
             stats = UsageStats.load()
 
@@ -366,7 +366,7 @@ final class DictationEngine: ObservableObject {
             record.cleanupProblem = cleaned.problem
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
-            show(.typed(text))
+            if pasted { show(.typed(text)) }
         }
     }
 
@@ -441,8 +441,23 @@ final class DictationEngine: ObservableObject {
 
     private func repaste() {
         guard let text = last?.text, !recording else { return }
-        if !Typer.type(text) {
-            show(.problem("Copied. Press ⌘V to paste. Allow Accessibility for SilentType to paste automatically."))
+        _ = pasteResult(Typer.type(text))
+    }
+
+    /// Paste problems are explained in the pill; the text is always on the clipboard.
+    @discardableResult
+    private func pasteResult(_ outcome: Typer.Outcome) -> Bool {
+        switch outcome {
+        case .pasted:
+            pasteBlocked = false
+            return true
+        case .needsAccessibility:
+            show(.problem(Typer.accessibilityMessage))
+            return false
+        case .blockedByMacOS:
+            pasteBlocked = true
+            show(.problem(Typer.blockedMessage))
+            return false
         }
     }
 
