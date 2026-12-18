@@ -143,15 +143,19 @@ struct StatusChip: View {
     }
 }
 
-/// The menu bar icon: the lips outline, filled while SilentType is watching.
+/// The menu bar icon: the app icon's mark, sound bars fading into a typing cursor.
+/// While SilentType is listening the bars stand up, like a live level meter.
 enum MenuBarIcon {
     static func image(active: Bool) -> NSImage {
+        let heights: [CGFloat] = active ? [8, 13, 10, 12, 7] : [8, 12, 8, 4, 2]
         let image = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { rect in
-            let path = NSBezierPath(cgPath: LipsShape().path(in: rect.insetBy(dx: 1, dy: 1.5)).cgPath)
-            path.lineWidth = 1.6
-            path.lineJoinStyle = .round
             NSColor.black.set()
-            if active { path.fill() } else { path.stroke() }
+            for (i, h) in heights.enumerated() {
+                let bar = NSRect(x: 1 + CGFloat(i) * 3, y: rect.midY - h / 2, width: 2, height: h)
+                NSBezierPath(roundedRect: bar, xRadius: 1, yRadius: 1).fill()
+            }
+            let cursor = NSRect(x: 16.5, y: rect.midY - 7, width: 2, height: 14)
+            NSBezierPath(roundedRect: cursor, xRadius: 1, yRadius: 1).fill()
             return true
         }
         image.isTemplate = true
