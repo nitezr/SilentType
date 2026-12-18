@@ -64,8 +64,17 @@ public enum OutputRules {
         "com.apple.keychainaccess", "com.apple.Passwords",
     ]
 
+    /// The apps shown under Per-app modes: the user's list, or (before they edit it) the
+    /// starter apps that are installed plus any app already given a style or prompt.
+    public static func modeApps(settings: Settings, installed: (String) -> Bool) -> [String] {
+        if let list = settings.modeApps { return list }
+        let starters = defaults.keys.filter(installed).sorted()
+        let extra = Set(settings.appStyles.keys).union(settings.appPrompts.keys).subtracting(starters).sorted()
+        return starters + extra
+    }
+
     public static func style(for bundleID: String?, settings: Settings) -> AppStyle {
         guard let bundleID else { return .standard }
-        return settings.appStyles[bundleID] ?? defaults[bundleID] ?? .standard
+        return settings.appStyles[bundleID] ?? (settings.modeApps == nil ? defaults[bundleID] : nil) ?? .standard
     }
 }

@@ -138,3 +138,26 @@ final class PromptEngineTests: XCTestCase {
         XCTAssertEqual(PromptPreset(name: "x", instruction: "y").applied(to: base).cleanup, base.cleanup)
     }
 }
+
+final class ModeAppsTests: XCTestCase {
+    func testStarterStylesOnlyBeforeListIsEdited() {
+        var s = Settings()
+        XCTAssertEqual(OutputRules.style(for: "com.tinyspeck.slackmacgap", settings: s), .casual)
+        s.modeApps = []
+        XCTAssertEqual(OutputRules.style(for: "com.tinyspeck.slackmacgap", settings: s), .standard)
+        s.appStyles["com.tinyspeck.slackmacgap"] = .formal
+        XCTAssertEqual(OutputRules.style(for: "com.tinyspeck.slackmacgap", settings: s), .formal)
+    }
+
+    func testModeAppsStarterList() {
+        let s = Settings()
+        let list = OutputRules.modeApps(settings: s) { $0 == "com.apple.mail" || $0 == "com.apple.Terminal" }
+        XCTAssertEqual(Set(list), ["com.apple.mail", "com.apple.Terminal"])
+    }
+
+    func testKeyComboConflict() {
+        let c = KeyCombo(keyCode: 49, modifiers: KeyCombo.command, key: "Space")
+        XCTAssertEqual(KeyCombo.conflict(c, others: [:]), "macOS Spotlight")
+        XCTAssertEqual(KeyCombo.pasteLastDefault.label, "⌥⇧V")
+    }
+}

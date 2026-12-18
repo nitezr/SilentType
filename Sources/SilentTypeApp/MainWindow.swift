@@ -539,42 +539,11 @@ struct WritingPage: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Per-app modes", detail: "A writing style and an AI prompt for each app. Chat can be casual, email polished, code exact.")
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(apps, id: \.id) { app in
-                            HStack {
-                                if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
-                                Text(app.name).lineLimit(1).truncationMode(.tail)
-                                Spacer(minLength: 8)
-                                Picker("", selection: styleBinding(app.id)) {
-                                    ForEach(AppStyle.allCases, id: \.self) { Text($0.label).tag($0) }
-                                }
-                                .labelsHidden().frame(width: 140)
-                                .help("Writing style")
-                                Picker("", selection: promptBinding(app.id)) {
-                                    Text("Default prompt").tag("")
-                                    Text("No prompt").tag("none")
-                                    ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
-                                }
-                                .labelsHidden().frame(width: 150)
-                                .help("AI prompt for this app")
-                                Toggle("Private", isOn: privateBinding(app.id)).toggleStyle(.checkbox)
-                                    .help("Never read screen context in this app")
-                            }
-                            .padding(.vertical, 6)
-                            Divider()
-                        }
-                    }
-                }
-                Text("Apps you have open, plus any you've set up. Everything else uses Standard and the default prompt.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            PerAppModes(engine: engine)
         }
         .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
         .sheet(item: $editing) { preset in
-            PromptEditor(preset: preset, settings: engine.settings) { saved in
+            PromptEditor(preset: preset, settings: engine.settings, engine: engine) { saved in
                 engine.update { s in
                     if let i = s.prompts.firstIndex(where: { $0.id == saved.id }) { s.prompts[i] = saved } else { s.prompts.append(saved) }
                 }
@@ -1114,7 +1083,10 @@ struct PromptEditor: View {
 
     private static let engines: [CleanupEngine] = [.appleIntelligence, .ollama, .openAI, .anthropic]
 
-    init(preset: PromptPreset, settings: SilentKit.Settings, onSave: @escaping (PromptPreset) -> Void) {
+    private var dictation: DictationEngine?
+
+    init(preset: PromptPreset, settings: SilentKit.Settings, engine dictation: DictationEngine? = nil, onSave: @escaping (PromptPreset) -> Void) {
+        self.dictation = dictation
         _name = State(initialValue: preset.name)
         _instruction = State(initialValue: preset.instruction)
         _engine = State(initialValue: preset.engine)
@@ -1149,6 +1121,11 @@ struct PromptEditor: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
                 Text("Say what to do with the dictated text, for example \u{201C}Turn it into a short bulleted list.\u{201D}")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if let dictation, !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                TryItBox(engine: dictation, style: .standard,
+                         preset: PromptPreset(id: id, name: name, instruction: instruction, engine: engine,
+                                              model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model))
             }
 
             Divider()

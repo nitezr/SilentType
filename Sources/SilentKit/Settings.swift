@@ -172,6 +172,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var defaultPrompt: String?
     /// Per-app prompt, keyed by bundle identifier. "none" turns the default off for that app.
     public var appPrompts: [String: String] = [:]
+    /// Apps listed under Per-app modes, in order. nil until the list is first edited:
+    /// then the built-in starter styles (Slack casual, Mail formal, Xcode code…) apply.
+    public var modeApps: [String]?
     /// Drop um, uh, erm and hmm before cleanup.
     public var removeFillers = true
     /// Seconds cleanup may take before SilentType types the text without it.
@@ -218,6 +221,7 @@ public struct Settings: Codable, Equatable, Sendable {
         prompts = v(.prompts, d.prompts)
         defaultPrompt = try? c.decode(String.self, forKey: .defaultPrompt)
         appPrompts = v(.appPrompts, d.appPrompts)
+        modeApps = (try? c.decodeIfPresent([String].self, forKey: .modeApps)) ?? nil
         removeFillers = v(.removeFillers, d.removeFillers)
         cleanupDeadline = v(.cleanupDeadline, d.cleanupDeadline)
         skipShortCleanup = v(.skipShortCleanup, d.skipShortCleanup)

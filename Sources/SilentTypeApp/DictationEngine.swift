@@ -370,6 +370,21 @@ final class DictationEngine: ObservableObject {
         }
     }
 
+    /// Runs text through the same cleanup as a dictation, for the Try it boxes. Types nothing.
+    func preview(_ input: String, style: AppStyle, preset: PromptPreset?) async -> (text: String, engine: String, seconds: Double, problem: String?) {
+        let start = Date()
+        let settings = self.settings
+        var raw = [input.trimmingCharacters(in: .whitespacesAndNewlines)].filter { !$0.isEmpty }
+        if settings.removeFillers && style != .verbatim { raw = raw.map(Fillers.remove).filter { !$0.isEmpty } }
+        guard !raw.isEmpty else { return ("", "None", 0, nil) }
+        let vocabulary = Vocabulary.load()
+        let request = CleanupRequest(source: .speech, candidates: raw, words: vocabulary.allTerms, style: style, screen: nil,
+                                     extra: preset?.instruction, keepFillers: !settings.removeFillers)
+        let cleaned = await Cleanup.runDetailed(request, settings: preset?.applied(to: settings) ?? settings)
+        let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: false))
+        return (text, cleaned.engine, Date().timeIntervalSince(start), cleaned.problem)
+    }
+
     /// Fix the last dictation: retype nothing, but remember the right text and learn from it.
     func correctLast(to text: String) {
         guard var record = last, !text.isEmpty else { return }
