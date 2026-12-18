@@ -141,7 +141,6 @@ final class DictationEngine: ObservableObject {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let env = ProcessInfo.processInfo.environment["SILENTTYPE_MODELS"] { candidates.append(URL(fileURLWithPath: env)) }
-        if let res = Bundle.main.resourceURL { candidates.append(res.appendingPathComponent("Models")) }
         candidates.append(Store.modelsFolder)
         return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("vocab.txt").path) }
     }

@@ -60,10 +60,10 @@ public enum ModelCatalog {
                   runsOn: "Neural Engine", license: "CC-BY-4.0, commercial use OK",
                   badges: ["Live"], available: false),
         ModelInfo(id: "apple-speech", kind: .voice, name: "Apple SpeechTranscriber", publisher: "Apple",
-                  bestFor: "Built into macOS 26, nothing to download.", speed: 4, accuracy: 4,
+                  bestFor: "Built into macOS. Works straight away with nothing to download.", speed: 4, accuracy: 4,
                   downloadMB: 0, ramMB: 0, languages: "English and many more",
                   runsOn: "Neural Engine", license: "Part of macOS",
-                  badges: ["No download"], available: false),
+                  badges: ["No download"], available: true),
     ]
 
     public static let lips: [ModelInfo] = [

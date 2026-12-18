@@ -70,7 +70,7 @@ struct MainWindow: View {
             }
             .navigationTitle(page.title)
         }
-        .frame(minWidth: 820, minHeight: 600)
+        .frame(minWidth: 860, minHeight: 600)
     }
 }
 
@@ -596,7 +596,7 @@ struct WritingPage: View {
 
 struct SettingsPage: View {
     enum Tab: String, CaseIterable, Identifiable {
-        case general = "General", shortcuts = "Shortcuts", audio = "Audio & camera", overlay = "Pill", privacy = "Privacy & data", agents = "AI agents"
+        case general = "General", shortcuts = "Shortcuts", audio = "Audio", overlay = "Pill", privacy = "Privacy", agents = "Agents"
         var id: String { rawValue }
     }
 

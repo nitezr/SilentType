@@ -107,6 +107,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
+            .lineLimit(1).fixedSize()
             .foregroundStyle(enabled ? Color.white : Color.secondary)
             .padding(.horizontal, 18)
             .frame(minHeight: 32)
@@ -120,6 +121,7 @@ struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
+            .lineLimit(1).fixedSize()
             .padding(.horizontal, 14)
             .frame(minHeight: 28)
             .background(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.07), in: Capsule())
@@ -135,7 +137,7 @@ struct StatusChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(text).font(.system(size: 12, weight: .medium))
+            Text(text).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 4)

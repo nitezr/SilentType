@@ -231,7 +231,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var pasteLastShortcut: KeyCombo? = KeyCombo.pasteLastDefault
     public var inputMode: InputMode = .voice
     /// Speech model id from `ModelCatalog`.
-    public var voiceModel = "parakeet-ultra"
+    /// Apple's built-in speech until the user downloads a model they prefer.
+    public var voiceModel = "apple-speech"
     /// AVCaptureDevice unique ID; nil picks the Mac's built-in camera.
     public var cameraID: String?
     /// Core Audio UID of the chosen microphone; nil follows the system default.

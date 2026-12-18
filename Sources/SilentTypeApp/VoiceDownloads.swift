@@ -10,7 +10,7 @@ final class VoiceDownloads: ObservableObject {
     @Published private(set) var failures: [String: String] = [:]
     @Published private(set) var installed: Set<String> = []
 
-    static func version(for id: String) -> AsrModelVersion? {
+    nonisolated static func version(for id: String) -> AsrModelVersion? {
         switch id {
         case "parakeet-tdt-v2": return .v2
         case "parakeet-tdt-v3": return .v3
@@ -22,7 +22,7 @@ final class VoiceDownloads: ObservableObject {
     init() { refresh() }
 
     func refresh() {
-        var found: Set<String> = []
+        var found: Set<String> = ["apple-speech"]   // built into macOS
         for m in ModelCatalog.voice {
             guard let v = Self.version(for: m.id) else { continue }
             if AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: v), version: v) { found.insert(m.id) }

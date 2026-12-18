@@ -104,9 +104,9 @@ struct ModelsPage: View {
             HStack(spacing: 14) {
                 Text("MODEL").padding(.leading, 70)
                 Spacer()
-                Text("ACCURACY").frame(width: 76, alignment: .leading)
-                Text("SPEED").frame(width: 64, alignment: .leading)
-                Text("FEATURES").frame(width: 124, alignment: .leading)
+                Text("ACCURACY").lineLimit(1).fixedSize().frame(width: 72, alignment: .leading)
+                Text("SPEED").frame(width: 58, alignment: .leading)
+                Text("FEATURES").frame(width: 112, alignment: .leading)
             }
         } rows: {
             ForEach(Array(models.enumerated()), id: \.element.id) { i, m in
@@ -138,23 +138,29 @@ struct ModelsPage: View {
             Radio(on: selected, enabled: use(m) != nil) { use(m)?() }
             ModelTile(id: m.id)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(m.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
-                    if let badge = m.badges.first(where: { $0 == "Recommended" }) { Badge(text: badge, strong: true) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        Text(m.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
+                        if let badge = m.badges.first(where: { $0 == "Recommended" }) { Badge(text: badge, strong: true) }
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(m.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
+                        if let badge = m.badges.first(where: { $0 == "Recommended" }) { Badge(text: badge, strong: true) }
+                    }
                 }
                 Text(m.bestFor).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 voiceActions(m).padding(.top, 2)
             }
             Spacer(minLength: 8)
-            Score(value: m.accuracy).frame(width: 76, alignment: .leading)
-            Score(value: m.speed).frame(width: 64, alignment: .leading)
+            Score(value: m.accuracy).frame(width: 72, alignment: .leading)
+            Score(value: m.speed).frame(width: 58, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
                 Feature(text: m.downloadMB == 0 ? "No download" : sizeText(m.downloadMB))
                 Feature(text: m.languages.hasPrefix("English") && !m.languages.contains("+") && !m.languages.contains("more") ? "English" : "Multilingual")
                 if m.ramMB > 0 && fits(m) { Feature(text: "Fits your Mac") }
             }
-            .frame(width: 124, alignment: .leading)
+            .frame(width: 112, alignment: .leading)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(selected ? Theme.violet.opacity(0.09) : Color.clear)
@@ -174,6 +180,8 @@ struct ModelsPage: View {
             }
         } else if inUse(m) {
             Text(engine.speechReady ? "In use" : engine.speechStatusText).font(.caption).foregroundStyle(Theme.green)
+        } else if m.id == "apple-speech" {
+            Text("Built into macOS").font(.caption).foregroundStyle(.secondary)
         } else if downloads.installed.contains(m.id) {
             LinkButton(title: "Remove", icon: "trash", tint: .red) { removing = m }
         } else {
@@ -226,7 +234,7 @@ struct ModelsPage: View {
                         Text(m.name).font(.system(size: 14, weight: .semibold))
                         if m.id == "s1-mini" { Text("by Superwhisper").font(.callout).foregroundStyle(.secondary) }
                     }
-                    Text(detail(m)).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    Text(detail(m)).font(.system(size: 12)).lineLimit(1).foregroundStyle(.secondary)
                         .lineLimit(2).textSelection(.enabled)
                 }
                 Spacer(minLength: 8)
@@ -579,9 +587,11 @@ private struct Badge: View {
     var strong = false
     var body: some View {
         Text(text).font(.system(size: 10, weight: .semibold))
+            .lineLimit(1).fixedSize()
             .padding(.horizontal, 7).padding(.vertical, 2)
             .foregroundStyle(strong ? Color.white : Color.primary)
-            .background(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.violet.opacity(0.15)), in: Capsule())
+            .background(Capsule().fill(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.violet.opacity(0.15))))
+            .fixedSize()
     }
 }
 

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Builds dist/SilentType.app: the menu bar app, the `silenttype` command (for AI agents) and the
-# compiled lip-reading models.
+# Builds dist/SilentType.app: the menu bar app and the `silenttype` command (for AI agents).
+# No models are bundled; they download inside the app when the user clicks Download.
 #
-#   scripts/build-app.sh [--models DIR] [--install]
+#   scripts/build-app.sh [--install]
 #
-# DIR holds LipEncoder.mlpackage, LipDecoder.mlpackage and vocab.txt from tools/model/export_coreml.py
-# (default: ./models). --install copies the app to /Applications and opens it.
+# --install copies the app to /Applications and opens it. (--models is accepted and ignored,
+# for old commands; use scripts/install-lip-model.sh to install a local lip model.)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,9 +18,6 @@ while [ $# -gt 0 ]; do
         *) echo "Unknown option $1"; exit 1 ;;
     esac
 done
-for f in LipEncoder.mlpackage LipDecoder.mlpackage vocab.txt; do
-    [ -e "$MODELS/$f" ] || { echo "Missing $MODELS/$f. Run tools/model/export_coreml.py first."; exit 1; }
-done
 
 swift build -c release --product SilentTypeApp
 swift build -c release --product silenttype
@@ -28,17 +25,14 @@ BIN=$(swift build -c release --show-bin-path)
 
 APP=dist/SilentType.app
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources/Models"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/SilentTypeApp" "$APP/Contents/MacOS/SilentType"
 cp "$BIN/silenttype" "$APP/Contents/Helpers/silenttype"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
-echo "Compiling models…"
-for m in LipEncoder LipDecoder; do
-    xcrun coremlcompiler compile "$MODELS/$m.mlpackage" "$APP/Contents/Resources/Models" >/dev/null
-done
-cp "$MODELS/vocab.txt" "$APP/Contents/Resources/Models/"
+# No models ship inside the app: every model downloads only when the user clicks Download.
+# For development, scripts/install-lip-model.sh puts a local lip model where the app looks.
 
 # Ad-hoc signature so macOS remembers the permissions you grant between builds.
 # Sign with a stable identity so macOS permissions (Input Monitoring, Accessibility) survive

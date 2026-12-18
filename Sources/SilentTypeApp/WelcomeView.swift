@@ -258,7 +258,7 @@ private struct Cheat: View {
     let keys: String, text: String
     var body: some View {
         HStack {
-            Text(keys).font(.system(size: 12, weight: .semibold, design: .monospaced))
+            Text(keys).font(.system(size: 12, weight: .semibold, design: .monospaced)).lineLimit(1).fixedSize()
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
                 .frame(width: 110, alignment: .leading)

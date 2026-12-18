@@ -148,7 +148,7 @@ private struct StatusPill: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(on ? Theme.green : Color.secondary).frame(width: 8, height: 8)
-            Text(text).font(.system(size: 12, weight: .medium))
+            Text(text).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 10).padding(.vertical, 5)
         .background(Color.primary.opacity(0.06), in: Capsule())
