@@ -161,3 +161,32 @@ final class ModeAppsTests: XCTestCase {
         XCTAssertEqual(KeyCombo.pasteLastDefault.label, "⌥⇧V")
     }
 }
+
+final class DictationKeyTests: XCTestCase {
+    func testCustomKeyRules() {
+        XCTAssertNil(HoldKey.refusal(60))          // Right Shift
+        XCTAssertNil(HoldKey.refusal(105))         // F13
+        XCTAssertNotNil(HoldKey.refusal(0))        // A types a letter
+        XCTAssertNotNil(HoldKey.refusal(53))       // Esc
+        XCTAssertNotNil(HoldKey.refusal(49))       // Space
+        XCTAssertNotNil(HoldKey.warning(56))       // Left Shift
+        XCTAssertNotNil(HoldKey.warning(96))       // F5
+        XCTAssertNil(HoldKey.warning(105))         // F13 is safe
+    }
+
+    func testLabelsAndCodes() {
+        var s = Settings()
+        s.dictationKey = .rightShift
+        XCTAssertEqual(s.dictationKeyCode, 60)
+        XCTAssertEqual(s.dictationKeyLabel, "Right Shift ⇧")
+        s.dictationKey = .custom
+        XCTAssertNil(s.dictationKeyCode)
+        s.customKey = HoldKey(keyCode: 105, label: "F13")
+        XCTAssertEqual(s.dictationKeyCode, 105)
+        XCTAssertEqual(s.dictationKeyLabel, "F13")
+        let data = try! JSONEncoder().encode(s)
+        let back = try! JSONDecoder().decode(Settings.self, from: data)
+        XCTAssertEqual(back.customKey, s.customKey)
+        XCTAssertEqual(back.dictationKey, .custom)
+    }
+}

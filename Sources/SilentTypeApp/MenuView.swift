@@ -50,7 +50,7 @@ struct MenuView: View {
     private var statusLine: String {
         if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
-        return "Hold or tap \(engine.settings.dictationKey.label) to dictate"
+        return "Hold or tap \(engine.settings.dictationKeyLabel) to dictate"
     }
 
     private var learningLine: String {

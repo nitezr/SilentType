@@ -20,7 +20,8 @@ final class Hotkey {
     /// True while the user records a new shortcut in Settings, so keys aren't acted on.
     var suspended = false
 
-    var key: DictationKey = .rightOption
+    /// The key code to watch; nil turns the dictation key off (custom key not recorded yet).
+    var keyCode: Int64? = 61
     private(set) var isRunning = false
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
@@ -30,6 +31,7 @@ final class Hotkey {
     func start() -> Bool {
         guard tap == nil else { return true }
         let mask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.keyUp.rawValue)
         let me = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
@@ -64,8 +66,8 @@ final class Hotkey {
         case .flagsChanged:
             guard !suspended else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
-            guard code == key.keyCode else { return }
-            let down = event.flags.contains(key.flag)
+            guard let keyCode, code == keyCode, let flag = Self.flag(for: code) else { return }
+            let down = event.flags.contains(flag)
             if down && !held {
                 held = true
                 DispatchQueue.main.async { self.onPress?() }
@@ -78,6 +80,14 @@ final class Hotkey {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if code == 53 { DispatchQueue.main.async { self.onEscape?() } }
+            // A custom non-modifier key (F13, F5…): key down starts, key up (below) finishes.
+            if let keyCode, code == keyCode, Self.flag(for: code) == nil {
+                if !repeated && !held {
+                    held = true
+                    DispatchQueue.main.async { self.onPress?() }
+                }
+                return
+            }
             if !repeated, let c = pasteLast, Self.matches(c, code, event.flags) {
                 DispatchQueue.main.async { self.onRepaste?() }
                 return
@@ -89,6 +99,12 @@ final class Hotkey {
             guard held else { return }
             held = false
             DispatchQueue.main.async { self.onCancel?() }
+        case .keyUp:
+            guard !suspended, held, let keyCode else { return }
+            let code = event.getIntegerValueField(.keyboardEventKeycode)
+            guard code == keyCode, Self.flag(for: code) == nil else { return }
+            held = false
+            DispatchQueue.main.async { self.onRelease?() }
         default:
             break
         }
@@ -110,21 +126,16 @@ extension Hotkey {
     }
 }
 
-extension DictationKey {
-    var keyCode: Int64 {
-        switch self {
-        case .rightOption: return 61
-        case .leftOption: return 58
-        case .rightCommand: return 54
-        case .function: return 63
-        }
-    }
-
-    var flag: CGEventFlags {
-        switch self {
-        case .rightOption, .leftOption: return .maskAlternate
-        case .rightCommand: return .maskCommand
-        case .function: return .maskSecondaryFn
+extension Hotkey {
+    /// The modifier flag a modifier key sets, or nil for ordinary keys.
+    static func flag(for code: Int64) -> CGEventFlags? {
+        switch code {
+        case 58, 61: return .maskAlternate
+        case 54, 55: return .maskCommand
+        case 56, 60: return .maskShift
+        case 59, 62: return .maskControl
+        case 63: return .maskSecondaryFn
+        default: return nil
         }
     }
 }

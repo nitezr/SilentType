@@ -172,7 +172,7 @@ struct HomePage: View {
                 HStack(spacing: 12) {
                     Image(systemName: "keyboard").font(.title2).foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Hold **\(engine.settings.dictationKey.label)** while you talk, or tap it to start and tap again to stop.")
+                        Text("Hold **\(engine.settings.dictationKeyLabel)** while you talk, or tap it to start and tap again to stop.")
                         Text(shortcutLine).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -668,10 +668,18 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Dictate", detail: "Hold the key while you talk and let go to finish. Or tap it once to start hands-free and tap again to stop. Both always work.")
                 Card {
-                    OptionRow(title: "Dictation key", help: "A key on its own, so you can hold it. Pick one you don't use for anything else.") {
+                    OptionRow(title: "Dictation key", help: "A key on its own, so you can hold it. Pick one you don't use for anything else, or choose Custom key… and press any modifier or F-key.") {
                         Picker("", selection: binding(\.dictationKey)) {
-                            ForEach(DictationKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                            ForEach(DictationKey.allCases.filter { $0 != .custom }, id: \.self) { Text($0.label).tag($0) }
+                            Divider()
+                            Text(DictationKey.custom.label).tag(DictationKey.custom)
                         }.labelsHidden().frame(width: 190)
+                    }
+                    if engine.settings.dictationKey == .custom {
+                        Divider()
+                        OptionRow(title: "Custom key", help: "Click, then press the key you want to hold. Modifier keys (like Right Shift) and F13–F20 work best.") {
+                            HoldKeyRecorder(engine: engine, value: engine.settings.customKey) { v in engine.update { $0.customKey = v } }
+                        }
                     }
                     Divider()
                     OptionRow(title: "Dictate without cleanup", help: "Press once to start, again to finish. Types exactly what you said, with no AI.") {

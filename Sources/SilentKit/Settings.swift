@@ -2,14 +2,17 @@ import Foundation
 
 /// The key you press to dictate.
 public enum DictationKey: String, Codable, CaseIterable, Sendable {
-    case rightOption, rightCommand, leftOption, function
+    case rightOption, rightCommand, rightShift, rightControl, leftOption, function, custom
 
     public var label: String {
         switch self {
         case .rightOption: return "Right Option ⌥"
         case .rightCommand: return "Right Command ⌘"
+        case .rightShift: return "Right Shift ⇧"
+        case .rightControl: return "Right Control ⌃"
         case .leftOption: return "Left Option ⌥"
         case .function: return "Fn / Globe 🌐"
+        case .custom: return "Custom key…"
         }
     }
 
@@ -17,10 +20,82 @@ public enum DictationKey: String, Codable, CaseIterable, Sendable {
         switch self {
         case .rightOption: return "right ⌥"
         case .rightCommand: return "right ⌘"
+        case .rightShift: return "right ⇧"
+        case .rightControl: return "right ⌃"
         case .leftOption: return "left ⌥"
         case .function: return "fn"
+        case .custom: return "custom key"
         }
     }
+
+    /// The hardware key code, for the fixed choices.
+    public var keyCode: Int? {
+        switch self {
+        case .rightOption: return 61
+        case .leftOption: return 58
+        case .rightCommand: return 54
+        case .rightShift: return 60
+        case .rightControl: return 62
+        case .function: return 63
+        case .custom: return nil
+        }
+    }
+}
+
+/// A single key you hold to dictate, recorded from the keyboard ("Custom key…").
+public struct HoldKey: Codable, Equatable, Hashable, Sendable {
+    public var keyCode: Int
+    public var label: String
+
+    public init(keyCode: Int, label: String) {
+        self.keyCode = keyCode
+        self.label = label
+    }
+
+    /// Modifier keys report presses as flag changes; every other key as key down / key up.
+    public static let modifierNames: [Int: String] = [
+        54: "Right Command ⌘", 55: "Left Command ⌘", 56: "Left Shift ⇧", 60: "Right Shift ⇧",
+        58: "Left Option ⌥", 61: "Right Option ⌥", 59: "Left Control ⌃", 62: "Right Control ⌃", 63: "Fn / Globe 🌐",
+    ]
+    public var isModifier: Bool { Self.modifierNames[keyCode] != nil }
+
+    /// Keys that can't be used: holding them would type, or they already have a job SilentType needs.
+    public static func refusal(_ keyCode: Int) -> String? {
+        switch keyCode {
+        case 53: return "Esc cancels a dictation, so it can't start one."
+        case 57: return "Caps Lock can't be held like other keys."
+        case 36, 76: return "Return would add a new line every time you dictate."
+        case 48: return "Tab would move the cursor every time you dictate."
+        case 49: return "Space would type a space every time you dictate."
+        case 51, 117: return "Delete would erase text every time you dictate."
+        case 123, 124, 125, 126: return "Arrow keys would move the cursor every time you dictate."
+        default: break
+        }
+        if modifierNames[keyCode] != nil || functionKeyNames[keyCode] != nil { return nil }
+        return "That key types a character. Pick a modifier key (like Right Shift) or an F-key."
+    }
+
+    /// A gentle warning for keys that work but may clash with something.
+    public static func warning(_ keyCode: Int) -> String? {
+        switch keyCode {
+        case 55: return "Left ⌘ is used in most shortcuts. Pressing another key while you hold it cancels the dictation."
+        case 56: return "Left ⇧ is used for capital letters. Pressing another key while you hold it cancels the dictation."
+        case 59: return "Left ⌃ is used in some shortcuts. Pressing another key while you hold it cancels the dictation."
+        default: break
+        }
+        if let f = functionKeyNames[keyCode], ![105, 107, 113, 106, 64, 79, 80, 90].contains(keyCode), !f.isEmpty {
+            return "\(f) may still do its usual job (like brightness or volume). F13 and up are safest."
+        }
+        return nil
+    }
+
+    public static let functionKeyNames: [Int: String] = [
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9",
+        109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 106: "F16", 64: "F17",
+        79: "F18", 80: "F19", 90: "F20",
+    ]
+
+    public static func name(_ keyCode: Int) -> String? { modifierNames[keyCode] ?? functionKeyNames[keyCode] }
 }
 
 /// A key with modifiers, recorded from the keyboard (for example ⌥⇧V).
@@ -137,6 +212,18 @@ public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
 /// can read and change it too.
 public struct Settings: Codable, Equatable, Sendable {
     public var dictationKey: DictationKey = .rightOption
+    /// The key recorded for "Custom key…".
+    public var customKey: HoldKey?
+
+    /// The dictation key as people read it ("Right Shift ⇧", or the custom key's name).
+    public var dictationKeyLabel: String {
+        dictationKey == .custom ? (customKey?.label ?? "your dictation key") : dictationKey.label
+    }
+
+    /// The key code the hotkey watches, or nil when "Custom key…" has no key recorded yet.
+    public var dictationKeyCode: Int? {
+        dictationKey == .custom ? customKey?.keyCode : dictationKey.keyCode
+    }
     public var shortcutMode: ShortcutMode = .hold
     /// Starts a dictation that is typed exactly as said, with no AI cleanup. Off until set.
     public var rawShortcut: KeyCombo?
@@ -198,6 +285,7 @@ public struct Settings: Codable, Equatable, Sendable {
         let d = Settings()
         func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decode(T.self, forKey: k)) ?? fallback }
         dictationKey = v(.dictationKey, d.dictationKey)
+        customKey = try? c.decodeIfPresent(HoldKey.self, forKey: .customKey)
         shortcutMode = v(.shortcutMode, d.shortcutMode)
         rawShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .rawShortcut)) ?? nil
         pasteLastShortcut = c.contains(.pasteLastShortcut) ? ((try? c.decodeIfPresent(KeyCombo.self, forKey: .pasteLastShortcut)) ?? nil) : d.pasteLastShortcut

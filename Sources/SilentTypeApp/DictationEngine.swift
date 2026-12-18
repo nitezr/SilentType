@@ -83,7 +83,7 @@ final class DictationEngine: ObservableObject {
     }
 
     private func applyShortcuts() {
-        hotkey.key = settings.dictationKey
+        hotkey.keyCode = settings.dictationKeyCode.map(Int64.init)
         hotkey.pasteLast = settings.pasteLastShortcut
         hotkey.raw = settings.rawShortcut
     }

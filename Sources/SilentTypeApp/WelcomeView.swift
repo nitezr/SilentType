@@ -127,7 +127,7 @@ struct WelcomeView: View {
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Try it now").font(.title2.bold())
-            Text("Click in the box, then hold **\(engine.settings.dictationKey.label)** while you say a sentence, or tap it, talk, and tap again.")
+            Text("Click in the box, then hold **\(engine.settings.dictationKeyLabel)** while you say a sentence, or tap it, talk, and tap again.")
             TextEditor(text: $tryText)
                 .font(.system(size: 15))
                 .frame(height: 120)
@@ -136,7 +136,7 @@ struct WelcomeView: View {
             Card(padding: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Cheat sheet").font(.headline)
-                    Cheat(keys: engine.settings.dictationKey.label, text: "Hold while you talk")
+                    Cheat(keys: engine.settings.dictationKeyLabel, text: "Hold while you talk")
                     Cheat(keys: "Tap · Tap", text: "Hands-free: tap to start, tap to stop")
                     Cheat(keys: "Esc", text: "Cancel")
                     Cheat(keys: "⌥⇧V", text: "Paste the last dictation again")
