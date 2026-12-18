@@ -23,7 +23,10 @@
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
-- **Per-app writing style.** Casual in chat, formal in email, exact in code.
+- **Per-app modes.** Pick a writing style and an AI prompt for each app: casual in chat, a polished email in Mail, exact in code.
+- **Custom AI prompts.** Saved instructions like "Make it concise", "Bullet points" or "Polished email". Use one everywhere, per app, or write your own.
+- **Filler words removed.** Um, uh, erm and hmm are dropped automatically. Turn it off to keep every word.
+- **Music pauses while you talk.** Spotify, Music or YouTube pause when you start and resume when you stop, or just get quieter.
 - **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
 - **Everyday dictation basics.** Pick your microphone, start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
 - **History and stats.** Search, copy, delete or export past dictations, re-paste the last one from the menu, and see words today, speaking speed and time saved.

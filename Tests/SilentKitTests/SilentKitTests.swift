@@ -94,3 +94,24 @@ final class FormattingTests: XCTestCase {
         XCTAssertEqual(SpokenFormatting.apply("Nothing to change here."), "Nothing to change here.")
     }
 }
+
+
+final class FillerTests: XCTestCase {
+    func testRemovesFillers() {
+        XCTAssertEqual(Fillers.remove("Um, so can you uh send me the deck?"), "So can you send me the deck?")
+        XCTAssertEqual(Fillers.remove("I think, you know, it works."), "I think, it works.")
+        XCTAssertEqual(Fillers.remove("Hmm let me check the umbrella stand"), "Let me check the umbrella stand")
+        XCTAssertEqual(Fillers.remove("Summer error"), "Summer error")
+    }
+
+    func testPromptForApp() {
+        var s = Settings()
+        XCTAssertNil(s.prompt(for: "com.apple.mail"))
+        s.defaultPrompt = "concise"
+        XCTAssertEqual(s.prompt(for: "com.apple.mail")?.id, "concise")
+        s.appPrompts["com.apple.mail"] = "email"
+        XCTAssertEqual(s.prompt(for: "com.apple.mail")?.id, "email")
+        s.appPrompts["com.tinyspeck.slackmacgap"] = "none"
+        XCTAssertNil(s.prompt(for: "com.tinyspeck.slackmacgap"))
+    }
+}

@@ -112,6 +112,16 @@ public struct Settings: Codable, Equatable, Sendable {
     public var anthropicModel = "claude-haiku-5-5"
     /// Per-app writing style, keyed by bundle identifier. Overrides `OutputRules.defaults`.
     public var appStyles: [String: AppStyle] = [:]
+    /// Saved AI prompts, such as "Make it concise".
+    public var prompts: [PromptPreset] = PromptPreset.builtIn
+    /// Prompt used in every app without its own. nil means none.
+    public var defaultPrompt: String?
+    /// Per-app prompt, keyed by bundle identifier. "none" turns the default off for that app.
+    public var appPrompts: [String: String] = [:]
+    /// Drop um, uh, erm and hmm before cleanup.
+    public var removeFillers = true
+    /// What happens to music and videos while you dictate.
+    public var mediaAction: MediaAction = .pause
     /// Apps SilentType never reads context from (bundle identifiers).
     public var privateApps: [String] = OutputRules.defaultPrivateApps
     public var saveHistory = true
@@ -145,10 +155,22 @@ public struct Settings: Codable, Equatable, Sendable {
         ollamaURL = v(.ollamaURL, d.ollamaURL)
         appStyles = v(.appStyles, d.appStyles)
         privateApps = v(.privateApps, d.privateApps)
+        prompts = v(.prompts, d.prompts)
+        defaultPrompt = try? c.decode(String.self, forKey: .defaultPrompt)
+        appPrompts = v(.appPrompts, d.appPrompts)
+        removeFillers = v(.removeFillers, d.removeFillers)
+        mediaAction = v(.mediaAction, d.mediaAction)
         saveHistory = v(.saveHistory, d.saveHistory)
         historyDays = v(.historyDays, d.historyDays)
         launchAtLogin = v(.launchAtLogin, d.launchAtLogin)
         finishedWelcome = v(.finishedWelcome, d.finishedWelcome)
+    }
+
+    /// The prompt for an app: its own, else the default. nil when none applies.
+    public func prompt(for bundleID: String?) -> PromptPreset? {
+        let id = bundleID.flatMap { appPrompts[$0] } ?? defaultPrompt
+        guard let id, id != "none" else { return nil }
+        return prompts.first { $0.id == id }
     }
 
     public static func load() -> Settings { Store.load(Settings.self, from: Store.settingsFile) ?? Settings() }
@@ -173,6 +195,13 @@ public struct Settings: Codable, Equatable, Sendable {
         case "shortcutMode": guard let x = pick(ShortcutMode.self) else { return bad(ShortcutMode.self) }; shortcutMode = x
         case "inputMode": guard let x = pick(InputMode.self) else { return bad(InputMode.self) }; inputMode = x
         case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
+        case "mediaAction": guard let x = pick(MediaAction.self) else { return bad(MediaAction.self) }; mediaAction = x
+        case "defaultPrompt":
+            if value.isEmpty || value == "none" { defaultPrompt = nil; break }
+            guard let p = prompts.first(where: { $0.id == value || $0.name.lowercased() == value.lowercased() }) else {
+                return "defaultPrompt must be none or one of \(prompts.map(\.id).joined(separator: ", "))"
+            }
+            defaultPrompt = p.id
         case "voiceModel":
             guard ModelCatalog.voice.contains(where: { $0.id == value }) else {
                 return "voiceModel must be one of \(ModelCatalog.voice.map(\.id).joined(separator: ", "))"
@@ -190,7 +219,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft":
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
@@ -200,6 +229,7 @@ public struct Settings: Codable, Equatable, Sendable {
             case "saveHistory": saveHistory = b
             case "playSounds": playSounds = b
             case "liveDraft": liveDraft = b
+            case "removeFillers": removeFillers = b
             default: launchAtLogin = b
             }
         default:
@@ -210,5 +240,6 @@ public struct Settings: Codable, Equatable, Sendable {
 
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
-                                      "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
+                                      "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
+                                      "removeFillers", "mediaAction", "defaultPrompt"]
 }

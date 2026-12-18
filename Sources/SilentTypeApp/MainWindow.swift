@@ -561,6 +561,7 @@ struct AccuracyChart: View {
 struct WritingPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var running: [NSRunningApplication] = []
+    @State private var editing: PromptPreset?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -591,18 +592,74 @@ struct WritingPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Style per app", detail: "How text is tidied in each app. Chat is casual, email is formal, code stays exact.")
+                SectionTitle(title: "Clean-up", detail: "What the AI does with your words before they're typed.")
+                Card {
+                    OptionRow(title: "Remove filler words", help: "Drops um, uh, erm and hmm, and lets the AI drop false starts. Turn off to keep every word.") {
+                        Toggle("", isOn: Binding(get: { engine.settings.removeFillers }, set: { v in engine.update { $0.removeFillers = v } }))
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Default AI prompt", help: "Used in every app that doesn't have its own prompt below.") {
+                        Picker("", selection: Binding(get: { engine.settings.defaultPrompt ?? "" },
+                                                      set: { v in engine.update { $0.defaultPrompt = v.isEmpty ? nil : v } })) {
+                            Text("None").tag("")
+                            ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
+                        }.labelsHidden().frame(width: 200)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app.")
+                    Spacer()
+                    Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
+                }
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(Array(engine.settings.prompts.enumerated()), id: \.element.id) { i, preset in
+                            if i > 0 { Divider().padding(.vertical, 8) }
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(preset.name).font(.system(size: 13, weight: .medium))
+                                    Text(preset.instruction).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                Spacer(minLength: 12)
+                                Button("Edit") { editing = preset }.controlSize(.small)
+                                Button(role: .destructive) { delete(preset) } label: { Image(systemName: "trash") }
+                                    .controlSize(.small).help("Delete this prompt")
+                            }
+                        }
+                        if engine.settings.prompts.isEmpty {
+                            Text("No prompts yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                Text("Prompts need AI cleanup (Apple Intelligence, Ollama, OpenAI or Anthropic). They're skipped in apps set to \u{201C}Exactly as said\u{201D}.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Per-app modes", detail: "A writing style and an AI prompt for each app. Chat can be casual, email polished, code exact.")
                 Card {
                     VStack(spacing: 0) {
                         ForEach(apps, id: \.id) { app in
                             HStack {
                                 if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
-                                Text(app.name)
-                                Spacer()
+                                Text(app.name).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 8)
                                 Picker("", selection: styleBinding(app.id)) {
                                     ForEach(AppStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                                 }
-                                .labelsHidden().frame(width: 170)
+                                .labelsHidden().frame(width: 140)
+                                .help("Writing style")
+                                Picker("", selection: promptBinding(app.id)) {
+                                    Text("Default prompt").tag("")
+                                    Text("No prompt").tag("none")
+                                    ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
+                                }
+                                .labelsHidden().frame(width: 150)
+                                .help("AI prompt for this app")
                                 Toggle("Private", isOn: privateBinding(app.id)).toggleStyle(.checkbox)
                                     .help("Never read screen context in this app")
                             }
@@ -611,11 +668,31 @@ struct WritingPage: View {
                         }
                     }
                 }
-                Text("Apps you have open, plus any you've set a style for. Everything else uses Standard.")
+                Text("Apps you have open, plus any you've set up. Everything else uses Standard and the default prompt.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
+        .sheet(item: $editing) { preset in
+            PromptEditor(preset: preset) { saved in
+                engine.update { s in
+                    if let i = s.prompts.firstIndex(where: { $0.id == saved.id }) { s.prompts[i] = saved } else { s.prompts.append(saved) }
+                }
+            }
+        }
+    }
+
+    private func delete(_ preset: PromptPreset) {
+        engine.update { s in
+            s.prompts.removeAll { $0.id == preset.id }
+            if s.defaultPrompt == preset.id { s.defaultPrompt = nil }
+            s.appPrompts = s.appPrompts.filter { $0.value != preset.id }
+        }
+    }
+
+    private func promptBinding(_ id: String) -> Binding<String> {
+        Binding(get: { engine.settings.appPrompts[id] ?? "" },
+                set: { v in engine.update { $0.appPrompts[id] = v.isEmpty ? nil : v } })
     }
 
     private struct AppRow { let id: String; let name: String; let icon: NSImage? }
@@ -623,7 +700,7 @@ struct WritingPage: View {
     private var apps: [AppRow] {
         var rows: [String: AppRow] = [:]
         for app in running { if let id = app.bundleIdentifier { rows[id] = AppRow(id: id, name: app.localizedName ?? id, icon: app.icon) } }
-        for id in engine.settings.appStyles.keys where rows[id] == nil {
+        for id in Set(engine.settings.appStyles.keys).union(engine.settings.appPrompts.keys) where rows[id] == nil {
             let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
             rows[id] = AppRow(id: id, name: url?.deletingPathExtension().lastPathComponent ?? id,
                               icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) })
@@ -687,6 +764,12 @@ struct SettingsPage: View {
                     Divider()
                     OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
                         Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing. Pausing uses the play/pause key, so it works with Spotify, Music, YouTube and more.") {
+                        Picker("", selection: Binding(get: { engine.settings.mediaAction }, set: { v in engine.update { $0.mediaAction = v } })) {
+                            ForEach(MediaAction.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 200)
                     }
                 }
             }
@@ -1045,5 +1128,56 @@ struct FileTranscribeSheet: View {
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+
+/// Add or change a saved AI prompt.
+struct PromptEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var instruction: String
+    private let id: String
+    private let onSave: (PromptPreset) -> Void
+
+    init(preset: PromptPreset, onSave: @escaping (PromptPreset) -> Void) {
+        _name = State(initialValue: preset.name)
+        _instruction = State(initialValue: preset.instruction)
+        id = preset.id
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(name.isEmpty ? "New prompt" : "Edit prompt").font(.title3.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name").font(.callout.weight(.medium))
+                TextField("Make it concise", text: $name).textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Instruction for the AI").font(.callout.weight(.medium))
+                TextEditor(text: $instruction)
+                    .font(.body)
+                    .frame(height: 110)
+                    .padding(6)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                Text("Say what to do with the dictated text, for example \u{201C}Turn it into a short bulleted list.\u{201D}")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    onSave(PromptPreset(id: id, name: name.trimmingCharacters(in: .whitespaces),
+                                        instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
     }
 }

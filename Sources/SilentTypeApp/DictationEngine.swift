@@ -203,6 +203,7 @@ final class DictationEngine: ObservableObject {
         recording = true
         startedAt = Date()
         phase = .listening
+        MediaControl.begin(mode == .silent ? .keep : settings.mediaAction)
         if settings.playSounds { Chime.start() }
         if settings.liveDraft && mode != .silent { startDraft() }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
@@ -236,6 +237,7 @@ final class DictationEngine: ObservableObject {
         handsFree = false
         guard recording else { return }
         recording = false
+        MediaControl.end()
         stopDraft()
         levelTimer?.invalidate()
         if cameraOn { camera.stop() }
@@ -248,6 +250,7 @@ final class DictationEngine: ObservableObject {
         handsFree = false
         guard recording else { return }
         recording = false
+        MediaControl.end()
         stopDraft()
         if settings.playSounds { Chime.stop() }
         let spoken = Date().timeIntervalSince(startedAt)
@@ -296,7 +299,11 @@ final class DictationEngine: ObservableObject {
             phase = .polishing
             let vocabulary = Vocabulary.load()
             let style = OutputRules.style(for: snapshot?.bundleID, settings: settings)
-            let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot)
+            if settings.removeFillers && style != .verbatim { raw = raw.map(Fillers.remove).filter { !$0.isEmpty } }
+            if raw.isEmpty { show(.problem("Nothing to type.")); return }
+            let preset = style == .verbatim ? nil : settings.prompt(for: snapshot?.bundleID)
+            let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
+                                         extra: preset?.instruction, keepFillers: !settings.removeFillers)
             let cleaned = await Cleanup.run(request, settings: settings)
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
@@ -381,7 +388,8 @@ final class DictationEngine: ObservableObject {
         let raw = try await speech.transcribe(samples)
         guard !raw.isEmpty else { return "" }
         let vocabulary = Vocabulary.load()
-        return SpokenFormatting.apply(vocabulary.apply(to: raw, lips: false))
+        let text = settings.removeFillers ? Fillers.remove(raw) : raw
+        return SpokenFormatting.apply(vocabulary.apply(to: text, lips: false))
     }
 
     func copyLast() {
