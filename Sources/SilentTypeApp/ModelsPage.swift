@@ -170,9 +170,22 @@ struct ModelsPage: View {
     @ViewBuilder private func voiceActions(_ m: ModelInfo) -> some View {
         if !m.available {
             Text(m.kind == .lips ? "Unlocks after about 100 dictations" : "Coming soon").font(.caption).foregroundStyle(.secondary)
+        } else if m.id == "auto-avsr-vsr" {
+            if let p = engine.lipDownload {
+                HStack(spacing: 8) {
+                    ProgressView(value: p).frame(width: 140)
+                    Text("\(Int(p * Double(LipModelPackage.sizeMB))) of \(LipModelPackage.sizeMB) MB").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+            } else if engine.lipModelReady {
+                LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeLipModel() }
+            } else {
+                HStack(spacing: 12) {
+                    LinkButton(title: "Download", icon: "arrow.down.circle", tint: Theme.violet) { engine.downloadLipModel() }
+                    if let e = engine.lipDownloadError { Text(e).font(.caption).foregroundStyle(.red).lineLimit(1) }
+                }
+            }
         } else if m.kind == .lips {
-            Text(m.id == "auto-avsr-vsr" ? (engine.lipModelReady ? "Installed" : "Not installed") : (engine.learning.adapterInstalled ? "Trained" : "Not trained yet"))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(engine.learning.adapterInstalled ? "Trained" : "Not trained yet").font(.caption).foregroundStyle(.secondary)
         } else if let p = downloads.progress[m.id] {
             HStack(spacing: 8) {
                 ProgressView(value: p).frame(width: 140)

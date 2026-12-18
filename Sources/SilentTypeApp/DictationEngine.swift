@@ -25,6 +25,9 @@ final class DictationEngine: ObservableObject {
     @Published private(set) var faceVisible = false
     @Published private(set) var speechState: SpeechEngine.State = .notLoaded
     @Published private(set) var lipModelReady = false
+    /// 0...1 while the lip model downloads; nil otherwise.
+    @Published private(set) var lipDownload: Double?
+    @Published private(set) var lipDownloadError: String?
     @Published private(set) var lastEngine: String?
     /// Shown in the pill after typing when cleanup failed or fell back.
     @Published private(set) var cleanupNote: String?
@@ -143,6 +146,31 @@ final class DictationEngine: ObservableObject {
         if let env = ProcessInfo.processInfo.environment["SILENTTYPE_MODELS"] { candidates.append(URL(fileURLWithPath: env)) }
         candidates.append(Store.modelsFolder)
         return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("vocab.txt").path) }
+    }
+
+    /// Starts the lip model download. Only ever called from a button the user pressed.
+    func downloadLipModel() {
+        guard lipDownload == nil else { return }
+        lipDownloadError = nil
+        lipDownload = 0
+        Task {
+            do {
+                try await LipModelPackage.install { p in
+                    Task { @MainActor in if self.lipDownload != nil { self.lipDownload = max(self.lipDownload ?? 0, p) } }
+                }
+                lipDownload = nil
+                loadLipModel()
+            } catch {
+                lipDownload = nil
+                lipDownloadError = error.localizedDescription
+            }
+        }
+    }
+
+    func removeLipModel() {
+        LipModelPackage.remove()
+        reader = nil
+        lipModelReady = false
     }
 
     private func loadLipModel() {
@@ -477,7 +505,8 @@ final class DictationEngine: ObservableObject {
 
     var speechStatusText: String {
         switch speechState {
-        case .notLoaded, .downloading: return "Downloading the speech model (about \(currentVoiceModel?.downloadMB ?? 500) MB, once)…"
+        case .notLoaded: return "Getting ready…"
+        case .downloading: return "Downloading the voice model…"
         case .loading: return "Loading the speech model…"
         case .ready: return "Ready"
         case .failed(let why): return "Speech model problem: \(why)"

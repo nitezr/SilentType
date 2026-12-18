@@ -69,7 +69,7 @@ public enum ModelCatalog {
     public static let lips: [ModelInfo] = [
         ModelInfo(id: "auto-avsr-vsr", kind: .lips, name: "Auto-AVSR lip reader", publisher: "Imperial College / Meta AI research",
                   bestFor: "The starting point SilentType tunes to your lips.", speed: 4, accuracy: 2,
-                  downloadMB: 250, ramMB: 1000, languages: "English",
+                  downloadMB: 220, ramMB: 1000, languages: "English",
                   runsOn: "Neural Engine + GPU", license: "Research use only",
                   badges: ["Base"], available: true),
         ModelInfo(id: "my-lip-adapter", kind: .lips, name: "My lip adapter", publisher: "Trained on this Mac",

@@ -39,16 +39,7 @@ struct LipsShape: Shape {
 struct BrandMark: View {
     var size: CGFloat = 48
 
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(Theme.accentDiagonal)
-            LipsShape()
-                .stroke(.white, style: StrokeStyle(lineWidth: max(1.5, size * 0.07), lineJoin: .round))
-                .frame(width: size * 0.62, height: size * 0.5)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
+    var body: some View { AppIconView(size: size) }
 }
 
 /// A rounded panel used for every group of settings.

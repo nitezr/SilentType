@@ -39,7 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !self.engine.hotkeyRunning && Permission.inputMonitoring.isGranted { self.engine.activate() }
             }
         }
-        if !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) } else { show(.main) }
+        let forceWelcome = UserDefaults.standard.bool(forKey: "debugWelcome")
+        if forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) } else { show(.main) }
     }
 
     private func setUpStatusItem() {
@@ -91,9 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toolbar.displayMode = .iconOnly
             window.toolbar = toolbar
             window.toolbarStyle = .unified
-            window.contentMinSize = NSSize(width: 820, height: 600)
+            window.contentMinSize = NSSize(width: 860, height: 600)
             let small = UserDefaults.standard.bool(forKey: "debugMinSize")
-            window.setContentSize(small ? NSSize(width: 820, height: 600) : NSSize(width: 900, height: 660))
+            window.setContentSize(small ? NSSize(width: 860, height: 600) : NSSize(width: 900, height: 660))
         }
         windows[screen] = window
         window.center()
