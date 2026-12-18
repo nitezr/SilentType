@@ -17,7 +17,7 @@
 
 ## Features
 
-- **Fast voice dictation from day one.** Parakeet TDT v3 runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
+- **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
@@ -137,6 +137,12 @@ SilentType remixes ideas from four apps into one built for silent dictation:
 - [Hex](https://github.com/anomalyco/hex) – fast local dictation, vocabulary and per-app output rules
 
 SilentType's code is its own. Thanks to these projects for showing the way.
+
+## Model credits
+
+- Parakeet TDT v2 and v3 by NVIDIA, CC-BY-4.0. Parakeet Ultra, Core ML build by FluidInference, CC-BY-4.0.
+- Speech runs through [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0).
+- Lip reading starts from Auto-AVSR (research use only, see MODEL_LICENSE.md).
 
 ## License
 

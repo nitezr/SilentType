@@ -53,7 +53,7 @@ final class SettingsTests: XCTestCase {
     func testDecodesOldFilesWithMissingKeys() throws {
         let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"cleanup":"claude","claudeModel":"x"}"#.utf8))
         XCTAssertEqual(s.cleanup, .appleIntelligence)
-        XCTAssertEqual(s.voiceModel, "parakeet-tdt-v3")
+        XCTAssertEqual(s.voiceModel, "parakeet-ultra")
         XCTAssertEqual(s.dictationKey, .rightOption)
     }
 }

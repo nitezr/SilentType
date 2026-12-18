@@ -338,13 +338,15 @@ struct ModelsPage: View {
         case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
         case "openai": return keys.contains(Keychain.openAI) ? "Model \(engine.settings.openAIModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
-        default: return m.kind == .voice ? "Downloads when chosen" : ""
+        default:
+            guard m.kind == .voice else { return "" }
+            return m.available ? "Downloads once when you choose it (\(m.downloadMB) MB)" : "Coming soon to SilentType"
         }
     }
 
     private func use(_ m: ModelInfo) -> (() -> Void)? {
         switch m.kind {
-        case .voice: return m.id == engine.settings.voiceModel ? nil : { engine.update { $0.voiceModel = m.id } }
+        case .voice: return m.id == engine.settings.voiceModel || !m.available ? nil : { engine.update { $0.voiceModel = m.id } }
         case .cleanup:
             let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
             return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }

@@ -22,7 +22,12 @@ actor SpeechEngine {
         if loadedModel == id, state == .ready { return }
         state = .downloading
         do {
-            let version: AsrModelVersion = id == "parakeet-tdt-v2" ? .v2 : .v3
+            let version: AsrModelVersion
+            switch id {
+            case "parakeet-tdt-v2": version = .v2
+            case "parakeet-ultra": version = .ultra
+            default: version = .v3
+            }
             let models = try await AsrModels.downloadAndLoad(version: version)
             state = .loading
             let manager = AsrManager(config: .default)

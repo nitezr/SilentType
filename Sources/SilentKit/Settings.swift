@@ -90,7 +90,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var shortcutMode: ShortcutMode = .hold
     public var inputMode: InputMode = .voice
     /// Speech model id from `ModelCatalog`.
-    public var voiceModel = "parakeet-tdt-v3"
+    public var voiceModel = "parakeet-ultra"
     /// AVCaptureDevice unique ID; nil picks the Mac's built-in camera.
     public var cameraID: String?
     /// Core Audio UID of the chosen microphone; nil follows the system default.
