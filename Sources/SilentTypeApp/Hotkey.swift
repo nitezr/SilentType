@@ -10,8 +10,15 @@ final class Hotkey {
     var onCancel: (() -> Void)?
     /// Esc, at any time (used to cancel a tap-to-talk dictation).
     var onEscape: (() -> Void)?
-    /// ⌥⇧V: paste the last dictation again.
+    /// The paste-last shortcut (⌥⇧V by default).
     var onRepaste: (() -> Void)?
+    /// The dictate-without-cleanup shortcut.
+    var onRaw: (() -> Void)?
+
+    var pasteLast: KeyCombo?
+    var raw: KeyCombo?
+    /// True while the user records a new shortcut in Settings, so keys aren't acted on.
+    var suspended = false
 
     var key: DictationKey = .rightOption
     private(set) var isRunning = false
@@ -55,6 +62,7 @@ final class Hotkey {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .flagsChanged:
+            guard !suspended else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             guard code == key.keyCode else { return }
             let down = event.flags.contains(key.flag)
@@ -66,11 +74,17 @@ final class Hotkey {
                 DispatchQueue.main.async { self.onRelease?() }
             }
         case .keyDown:
+            guard !suspended else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
+            let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if code == 53 { DispatchQueue.main.async { self.onEscape?() } }
-            if code == 9, event.flags.contains(.maskAlternate), event.flags.contains(.maskShift),
-               !event.flags.contains(.maskCommand), !event.flags.contains(.maskControl) {
+            if !repeated, let c = pasteLast, Self.matches(c, code, event.flags) {
                 DispatchQueue.main.async { self.onRepaste?() }
+                return
+            }
+            if !repeated, let c = raw, Self.matches(c, code, event.flags) {
+                DispatchQueue.main.async { self.onRaw?() }
+                return
             }
             guard held else { return }
             held = false
@@ -78,6 +92,21 @@ final class Hotkey {
         default:
             break
         }
+    }
+}
+
+extension Hotkey {
+    static func modifiers(_ f: CGEventFlags) -> UInt {
+        var m: UInt = 0
+        if f.contains(.maskCommand) { m |= KeyCombo.command }
+        if f.contains(.maskAlternate) { m |= KeyCombo.option }
+        if f.contains(.maskControl) { m |= KeyCombo.control }
+        if f.contains(.maskShift) { m |= KeyCombo.shift }
+        return m
+    }
+
+    static func matches(_ c: KeyCombo, _ code: Int64, _ f: CGEventFlags) -> Bool {
+        Int64(c.keyCode) == code && modifiers(f) == c.modifiers
     }
 }
 

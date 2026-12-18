@@ -5,12 +5,13 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, models, learning, airpods, vocabulary, writing, settings
+        case home, history, models, writing, vocabulary, learning, settings, airpods
         var id: String { rawValue }
 
         var title: String {
             switch self {
             case .home: return "Home"
+            case .history: return "History"
             case .models: return "Models"
             case .learning: return "Lip learning"
             case .airpods: return "AirPods motion"
@@ -23,6 +24,7 @@ struct MainWindow: View {
         var symbol: String {
             switch self {
             case .home: return "house"
+            case .history: return "clock.arrow.circlepath"
             case .models: return "cpu"
             case .learning: return "mouth"
             case .airpods: return "airpodspro"
@@ -31,6 +33,9 @@ struct MainWindow: View {
             case .settings: return "gearshape"
             }
         }
+
+        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .learning, .settings]
+        static let labs: [Page] = [.airpods]
     }
 
     @ObservedObject var engine: DictationEngine
@@ -38,8 +43,11 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Page.allCases, selection: $page) { p in
-                Label(p.title, systemImage: p.symbol).tag(p)
+            List(selection: $page) {
+                ForEach(Page.main) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                Section("Labs") {
+                    ForEach(Page.labs) { p in Label(p.title, systemImage: p.symbol).tag(p) }
+                }
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -51,6 +59,7 @@ struct MainWindow: View {
                 Group {
                     switch page {
                     case .home: HomePage(engine: engine, go: { page = $0 })
+                    case .history: HistoryPage(engine: engine)
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
                     case .airpods: AirPodsPage(engine: engine)
@@ -139,7 +148,7 @@ struct HomePage: View {
                     Image(systemName: "keyboard").font(.title2).foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Hold **\(engine.settings.dictationKey.label)** while you talk, or tap it to start and tap again to stop.")
-                        Text("⌥⇧V pastes the last dictation again · Esc cancels").font(.caption).foregroundStyle(.secondary)
+                        Text(shortcutLine).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     StatusChip(text: engine.speechReady ? "Ready" : "Getting ready", color: engine.speechReady ? Theme.green : Theme.amber)
@@ -161,41 +170,7 @@ struct HomePage: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click to copy, right-click for more." : "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy, right-click for more.")
-                HStack(spacing: 10) {
-                    SearchField(text: $search).frame(maxWidth: 260)
-                    Spacer()
-                    Button("Export…", action: exportHistory).buttonStyle(.bordered)
-                }
-                let _ = historyVersion
-                let items = History.recent(limit: 200).reversed().filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
-                if items.isEmpty {
-                    Text("Nothing yet. Your dictations will show up here.").foregroundStyle(.secondary)
-                }
-                ForEach(Array(items.prefix(30).enumerated()), id: \.offset) { _, d in
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(d.text, forType: .string)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(d.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                            Text(d.app ?? "").font(.caption).foregroundStyle(.secondary)
-                            Text(d.date, style: .time).font(.caption).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("Copy") { copy(d.text) }
-                        Button("Copy original") { copy(d.raw.first ?? d.text) }
-                        Divider()
-                        Button("Delete", role: .destructive) { History.delete(date: d.date); historyVersion += 1 }
-                    }
-                    Divider()
-                }
-            }
+            Button("See all history") { go(.history) }.buttonStyle(QuietButtonStyle())
         }
         .sheet(isPresented: $showFile) { FileTranscribeSheet(engine: engine) }
         .onAppear { engine.refreshStats() }
@@ -212,6 +187,14 @@ struct HomePage: View {
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? History.exportText().write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private var shortcutLine: String {
+        var parts: [String] = []
+        if let raw = engine.settings.rawShortcut { parts.append("\(raw.label) dictates without cleanup") }
+        if let p = engine.settings.pasteLastShortcut { parts.append("\(p.label) pastes the last dictation again") }
+        parts.append("Esc cancels")
+        return parts.joined(separator: " · ")
     }
 
     private var headline: String {
@@ -231,6 +214,67 @@ struct HomePage: View {
     private func saveFix() {
         engine.correctLast(to: fix)
         fix = ""
+    }
+}
+
+// MARK: - History
+
+struct HistoryPage: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var search = ""
+    @State private var historyVersion = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click to copy, right-click for more." : "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy, right-click for more.")
+                HStack(spacing: 10) {
+                    SearchField(text: $search).frame(maxWidth: 260)
+                    Spacer()
+                    Button("Export…", action: exportHistory).buttonStyle(.bordered)
+                }
+                let _ = historyVersion
+                let items = History.recent(limit: 200).reversed().filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
+                if items.isEmpty {
+                    Text("Nothing yet. Your dictations will show up here.").foregroundStyle(.secondary)
+                }
+                ForEach(Array(items.prefix(100).enumerated()), id: \.offset) { _, d in
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(d.text, forType: .string)
+                    } label: {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(d.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(d.app ?? "").font(.caption).foregroundStyle(.secondary)
+                            Text(d.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Copy") { copy(d.text) }
+                        Button("Copy original") { copy(d.raw.first ?? d.text) }
+                        Divider()
+                        Button("Delete", role: .destructive) { History.delete(date: d.date); historyVersion += 1 }
+                    }
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "SilentType history.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? History.exportText().write(to: url, atomically: true, encoding: .utf8)
     }
 }
 
@@ -551,73 +595,50 @@ struct WritingPage: View {
 // MARK: - Settings
 
 struct SettingsPage: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case general = "General", shortcuts = "Shortcuts", audio = "Audio & camera", overlay = "Pill", privacy = "Privacy & data", agents = "AI agents"
+        var id: String { rawValue }
+    }
+
     @ObservedObject var engine: DictationEngine
     var go: (MainWindow.Page) -> Void = { _ in }
+    @State private var tab: Tab = Tab(rawValue: UserDefaults.standard.string(forKey: "debugSettingsTab") ?? "") ?? .general
     @State private var cameras: [Camera.Device] = []
     @State private var mics: [AudioDevices.Input] = []
     @State private var copied: String?
-    @State private var ollamaModels: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            Picker("", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+            switch tab {
+            case .general: generalTab
+            case .shortcuts: shortcutsTab
+            case .audio: audioTab
+            case .overlay: overlayTab
+            case .privacy: privacyTab
+            case .agents: agentsTab
+            }
+        }
+        .onAppear { cameras = Camera.devices(); mics = AudioDevices.inputs() }
+    }
+
+    private var generalTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Shortcut", detail: "The key you use to dictate.")
+                SectionTitle(title: "General", detail: "How SilentType starts.")
                 Card {
-                    OptionRow(title: "Dictation key", help: "Pick a key you don't use for anything else.") {
-                        Picker("", selection: binding(\.dictationKey)) {
-                            ForEach(DictationKey.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 190)
-                    }
-                    Divider()
-                    OptionRow(title: "Hold or tap", help: "Both always work. Hold the key while you talk and let go to finish, or tap once to start hands-free and tap again to stop.") {
-                        Image(systemName: "hand.tap").foregroundStyle(.secondary)
+                    OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
+                        Toggle("", isOn: binding(\.launchAtLogin)).labelsHidden().toggleStyle(.switch)
                     }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
-                Card {
-                    OptionRow(title: "Microphone", help: "System default follows whatever macOS uses, such as AirPods when they connect.") {
-                        Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
-                                                      set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
-                            Text("System default").tag("")
-                            ForEach(mics) { Text($0.name).tag($0.uid) }
-                        }.labelsHidden().frame(width: 240)
-                    }
-                    Divider()
-                    OptionRow(title: "Start and stop sounds", help: "A soft click when SilentType starts and stops listening.") {
-                        Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
-                    }
-                    Divider()
-                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
-                        Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
-                    }
-                    Divider()
-                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing. Pausing uses the play/pause key, so it works with Spotify, Music, YouTube and more.") {
-                        Picker("", selection: Binding(get: { engine.settings.mediaAction }, set: { v in engine.update { $0.mediaAction = v } })) {
-                            ForEach(MediaAction.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 200)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Camera", detail: "Used to learn and read your lips. On only while you dictate.")
-                Card {
-                    OptionRow(title: "Camera", help: "The Mac's built-in camera works best. iPhone cameras are never picked automatically.") {
-                        Picker("", selection: Binding(get: { engine.settings.cameraID ?? "" },
-                                                      set: { v in engine.update { $0.cameraID = v.isEmpty ? nil : v } })) {
-                            Text("Built-in (automatic)").tag("")
-                            ForEach(cameras) { Text($0.name).tag($0.id) }
-                        }.labelsHidden().frame(width: 220)
-                    }
-                    Divider()
-                    OptionRow(title: "Show the dictation pill", help: "A small pill at the bottom of the screen while you dictate.") {
-                        Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
-                    }
-                }
-            }
 
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Cleanup", detail: "Tidies punctuation and filler words. Choose the AI, add keys and test them in Models.")
@@ -638,6 +659,102 @@ struct SettingsPage: View {
                 }
             }
 
+        }
+    }
+
+    private var shortcutsTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Dictate", detail: "Hold the key while you talk and let go to finish. Or tap it once to start hands-free and tap again to stop. Both always work.")
+                Card {
+                    OptionRow(title: "Dictation key", help: "A key on its own, so you can hold it. Pick one you don't use for anything else.") {
+                        Picker("", selection: binding(\.dictationKey)) {
+                            ForEach(DictationKey.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 190)
+                    }
+                    Divider()
+                    OptionRow(title: "Dictate without cleanup", help: "Press once to start, again to finish. Types exactly what you said, with no AI.") {
+                        ShortcutRecorder(engine: engine, name: "dictate without cleanup", value: engine.settings.rawShortcut,
+                                         others: ["paste last": engine.settings.pasteLastShortcut]) { v in engine.update { $0.rawShortcut = v } }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "More shortcuts", detail: "These work in any app.")
+                Card {
+                    OptionRow(title: "Paste last dictation", help: "Types your last dictation again, for when it landed in the wrong place.") {
+                        ShortcutRecorder(engine: engine, name: "paste last", value: engine.settings.pasteLastShortcut,
+                                         others: ["dictate without cleanup": engine.settings.rawShortcut]) { v in engine.update { $0.pasteLastShortcut = v } }
+                    }
+                    Divider()
+                    OptionRow(title: "Cancel", help: "Stops listening and types nothing.") { Keycap(text: "Esc") }
+                }
+            }
+        }
+    }
+
+    private var audioTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
+                Card {
+                    OptionRow(title: "Microphone", help: "System default follows whatever macOS uses, such as AirPods when they connect.") {
+                        Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
+                                                      set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
+                            Text("System default").tag("")
+                            ForEach(mics) { Text($0.name).tag($0.uid) }
+                        }.labelsHidden().frame(width: 240)
+                    }
+                    Divider()
+                    OptionRow(title: "Start and stop sounds", help: "A soft click when SilentType starts and stops listening.") {
+                        Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing. Pausing uses the play/pause key, so it works with Spotify, Music, YouTube and more.") {
+                        Picker("", selection: Binding(get: { engine.settings.mediaAction }, set: { v in engine.update { $0.mediaAction = v } })) {
+                            ForEach(MediaAction.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 200)
+                    }
+                }
+            }
+
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Camera", detail: "Used to learn and read your lips. On only while you dictate.")
+                Card {
+                    OptionRow(title: "Camera", help: "The Mac's built-in camera works best. iPhone cameras are never picked automatically.") {
+                        Picker("", selection: Binding(get: { engine.settings.cameraID ?? "" },
+                                                      set: { v in engine.update { $0.cameraID = v.isEmpty ? nil : v } })) {
+                            Text("Built-in (automatic)").tag("")
+                            ForEach(cameras) { Text($0.name).tag($0.id) }
+                        }.labelsHidden().frame(width: 220)
+                    }
+                }
+            }
+
+        }
+    }
+
+    private var overlayTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Dictation pill", detail: "The small pill at the bottom of the screen while you dictate.")
+                Card {
+                    OptionRow(title: "Show the dictation pill", help: "Shows that SilentType is listening, then what it typed.") {
+                        Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
+                        Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+        }
+    }
+
+    private var privacyTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "History", detail: "Your dictations, kept on this Mac so you can search them and fix mistakes.")
                 Card {
@@ -657,15 +774,20 @@ struct SettingsPage: View {
                 }
             }
 
+
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "General", detail: "How SilentType starts.")
+                SectionTitle(title: "Lip data", detail: "Short mouth clips from your dictations, used only to learn your lips. Kept on this Mac.")
                 Card {
-                    OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
-                        Toggle("", isOn: binding(\.launchAtLogin)).labelsHidden().toggleStyle(.switch)
+                    OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Lip learning.") {
+                        Button("Manage…") { go(.learning) }.buttonStyle(QuietButtonStyle())
                     }
                 }
             }
+        }
+    }
 
+    private var agentsTab: some View {
+        VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "AI agents", detail: "Let Claude or ChatGPT manage SilentType locally, like adding 200 words at once. They talk to the silenttype tool on this Mac.")
                 Card {
@@ -679,8 +801,6 @@ struct SettingsPage: View {
                 }
             }
         }
-        .onAppear { cameras = Camera.devices(); mics = AudioDevices.inputs() }
-        .task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) }
     }
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {

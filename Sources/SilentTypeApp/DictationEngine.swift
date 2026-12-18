@@ -48,6 +48,8 @@ final class DictationEngine: ObservableObject {
     private var clip = ClipBuilder()
     private var recording = false
     private var handsFree = false
+    /// This dictation was started with the no-cleanup shortcut.
+    private var rawSession = false
     private var pressedAt = Date()
     static let tapThreshold: TimeInterval = 0.35
     /// Shown wherever the app explains the shortcut.
@@ -65,17 +67,31 @@ final class DictationEngine: ObservableObject {
         hotkey.onCancel = { [weak self] in self?.heldCancel() }
         hotkey.onEscape = { [weak self] in self?.cancel() }
         hotkey.onRepaste = { [weak self] in self?.repaste() }
+        hotkey.onRaw = { [weak self] in self?.rawToggle() }
         loadSpeech()
         loadLipModel()
     }
 
     var hotkeyRunning: Bool { hotkey.isRunning }
+
+    /// Pauses all shortcuts while a new one is being recorded in Settings.
+    var shortcutsPaused: Bool {
+        get { hotkey.suspended }
+        set { hotkey.suspended = newValue }
+    }
+
+    private func applyShortcuts() {
+        hotkey.key = settings.dictationKey
+        hotkey.pasteLast = settings.pasteLastShortcut
+        hotkey.raw = settings.rawShortcut
+    }
+
     var speechReady: Bool { speechState == .ready }
     var currentVoiceModel: ModelInfo? { ModelCatalog.voice.first { $0.id == settings.voiceModel } }
 
     func activate() {
         LoginItem.apply(settings.launchAtLogin)
-        hotkey.key = settings.dictationKey
+        applyShortcuts()
         if !hotkey.isRunning { hotkey.start() }
         objectWillChange.send()
     }
@@ -86,7 +102,7 @@ final class DictationEngine: ObservableObject {
         change(&settings)
         try? settings.save()
         if settings.launchAtLogin != oldLogin { LoginItem.apply(settings.launchAtLogin) }
-        hotkey.key = settings.dictationKey
+        applyShortcuts()
         if settings.voiceModel != oldModel { loadSpeech() }
     }
 
@@ -96,7 +112,7 @@ final class DictationEngine: ObservableObject {
         guard fresh != settings else { return }
         let oldModel = settings.voiceModel
         settings = fresh
-        hotkey.key = fresh.dictationKey
+        applyShortcuts()
         if fresh.voiceModel != oldModel { loadSpeech() }
     }
 
@@ -151,7 +167,19 @@ final class DictationEngine: ObservableObject {
             return
         }
         pressedAt = Date()
+        rawSession = false
         begin()
+    }
+
+    /// The dictate-without-cleanup shortcut: press once to start, again to finish.
+    private func rawToggle() {
+        if recording {
+            if rawSession { handsFree = false; finish() }
+            return
+        }
+        rawSession = true
+        begin()
+        if recording { handsFree = true } else { rawSession = false }
     }
 
     private func keyUp() {
@@ -237,6 +265,7 @@ final class DictationEngine: ObservableObject {
 
     private func cancel() {
         handsFree = false
+        rawSession = false
         guard recording else { return }
         recording = false
         MediaControl.end()
@@ -250,6 +279,8 @@ final class DictationEngine: ObservableObject {
 
     private func finish() {
         handsFree = false
+        let rawOnly = rawSession
+        rawSession = false
         guard recording else { return }
         recording = false
         MediaControl.end()
@@ -300,7 +331,7 @@ final class DictationEngine: ObservableObject {
             }
             phase = .polishing
             let vocabulary = Vocabulary.load()
-            let style = OutputRules.style(for: snapshot?.bundleID, settings: settings)
+            let style: AppStyle = rawOnly ? .verbatim : OutputRules.style(for: snapshot?.bundleID, settings: settings)
             if settings.removeFillers && style != .verbatim { raw = raw.map(Fillers.remove).filter { !$0.isEmpty } }
             if raw.isEmpty { show(.problem("Nothing to type.")); return }
             let preset = style == .verbatim ? nil : settings.prompt(for: snapshot?.bundleID)

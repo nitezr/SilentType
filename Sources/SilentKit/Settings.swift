@@ -23,6 +23,56 @@ public enum DictationKey: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// A key with modifiers, recorded from the keyboard (for example ⌥⇧V).
+public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
+    public static let command: UInt = 1, option: UInt = 2, control: UInt = 4, shift: UInt = 8
+
+    public var keyCode: Int
+    public var modifiers: UInt
+    /// The key's character as typed, for display (V, Space, F5).
+    public var key: String
+
+    public init(keyCode: Int, modifiers: UInt, key: String) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.key = key
+    }
+
+    public var label: String {
+        var s = ""
+        if modifiers & Self.control != 0 { s += "⌃" }
+        if modifiers & Self.option != 0 { s += "⌥" }
+        if modifiers & Self.shift != 0 { s += "⇧" }
+        if modifiers & Self.command != 0 { s += "⌘" }
+        return s + key
+    }
+
+    public static let pasteLastDefault = KeyCombo(keyCode: 9, modifiers: option | shift, key: "V")
+
+    /// Common macOS shortcuts SilentType should not take over.
+    public static let reserved: [KeyCombo: String] = [
+        KeyCombo(keyCode: 49, modifiers: command, key: "Space"): "Spotlight",
+        KeyCombo(keyCode: 49, modifiers: control, key: "Space"): "input source switching",
+        KeyCombo(keyCode: 48, modifiers: command, key: "Tab"): "the app switcher",
+        KeyCombo(keyCode: 8, modifiers: command, key: "C"): "Copy",
+        KeyCombo(keyCode: 9, modifiers: command, key: "V"): "Paste",
+        KeyCombo(keyCode: 7, modifiers: command, key: "X"): "Cut",
+        KeyCombo(keyCode: 6, modifiers: command, key: "Z"): "Undo",
+        KeyCombo(keyCode: 0, modifiers: command, key: "A"): "Select All",
+        KeyCombo(keyCode: 12, modifiers: command, key: "Q"): "Quit",
+        KeyCombo(keyCode: 13, modifiers: command, key: "W"): "Close Window",
+        KeyCombo(keyCode: 1, modifiers: command, key: "S"): "Save",
+    ]
+
+    /// Who already uses this combo, if anyone. Compares key and modifiers, not the label.
+    public static func conflict(_ c: KeyCombo, others: [String: KeyCombo?]) -> String? {
+        for (name, o) in others where o.map({ $0.keyCode == c.keyCode && $0.modifiers == c.modifiers }) == true {
+            return "SilentType's \(name) shortcut"
+        }
+        return reserved.first { $0.key.keyCode == c.keyCode && $0.key.modifiers == c.modifiers }.map { "macOS \($0.value)" }
+    }
+}
+
 /// Hold the key while you talk, or tap once to start and again to stop.
 public enum ShortcutMode: String, Codable, CaseIterable, Sendable {
     case hold, tap
@@ -88,6 +138,10 @@ public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
 public struct Settings: Codable, Equatable, Sendable {
     public var dictationKey: DictationKey = .rightOption
     public var shortcutMode: ShortcutMode = .hold
+    /// Starts a dictation that is typed exactly as said, with no AI cleanup. Off until set.
+    public var rawShortcut: KeyCombo?
+    /// Pastes the last dictation again. nil turns it off.
+    public var pasteLastShortcut: KeyCombo? = KeyCombo.pasteLastDefault
     public var inputMode: InputMode = .voice
     /// Speech model id from `ModelCatalog`.
     public var voiceModel = "parakeet-ultra"
@@ -142,6 +196,8 @@ public struct Settings: Codable, Equatable, Sendable {
         func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decode(T.self, forKey: k)) ?? fallback }
         dictationKey = v(.dictationKey, d.dictationKey)
         shortcutMode = v(.shortcutMode, d.shortcutMode)
+        rawShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .rawShortcut)) ?? nil
+        pasteLastShortcut = c.contains(.pasteLastShortcut) ? ((try? c.decodeIfPresent(KeyCombo.self, forKey: .pasteLastShortcut)) ?? nil) : d.pasteLastShortcut
         inputMode = v(.inputMode, d.inputMode)
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
