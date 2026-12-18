@@ -43,7 +43,7 @@ struct MainWindow: View {
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                PrivacyBadge().padding(.horizontal, 10).padding(.bottom, 12)
+                PrivacyBadge(cleanup: engine.settings.cleanup).padding(.horizontal, 10).padding(.bottom, 12)
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
         } detail: {
@@ -56,7 +56,7 @@ struct MainWindow: View {
                     case .airpods: AirPodsPage(engine: engine)
                     case .vocabulary: VocabularyView(embedded: true)
                     case .writing: WritingPage(engine: engine)
-                    case .settings: SettingsPage(engine: engine)
+                    case .settings: SettingsPage(engine: engine, go: { page = $0 })
                     }
                 }
                 .padding(28)
@@ -71,12 +71,23 @@ struct MainWindow: View {
 
 /// Always visible: the promise that nothing leaves the Mac.
 struct PrivacyBadge: View {
+    let cleanup: CleanupEngine
+
+    private var cloud: String? {
+        switch cleanup {
+        case .openAI: return Keychain.get(Keychain.openAI) != nil ? "OpenAI" : nil
+        case .anthropic: return Keychain.get(Keychain.anthropic) != nil ? "Anthropic" : nil
+        default: return nil
+        }
+    }
+
     var body: some View {
+        let color = cloud == nil ? Theme.green : Theme.amber
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            Image(systemName: "lock.shield.fill")
+            Image(systemName: cloud == nil ? "lock.shield.fill" : "cloud.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(Theme.green)
-            Text("Your voice, video and lip data stay on this Mac.")
+                .foregroundStyle(color)
+            Text(cloud.map { "Voice, video and lips stay on this Mac. Cleanup text goes to \($0)." } ?? "Your voice, video and lip data stay on this Mac.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .lineLimit(3)
@@ -84,7 +95,7 @@ struct PrivacyBadge: View {
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -244,243 +255,6 @@ struct ReadinessRing: View {
                     Text("of \(Learning.typicalClipsNeeded)").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }
-    }
-}
-
-// MARK: - Models
-
-struct ModelsPage: View {
-    @ObservedObject var engine: DictationEngine
-    @State private var tab: ModelInfo.Kind = ModelInfo.Kind(rawValue: UserDefaults.standard.string(forKey: "debugModelsTab") ?? "") ?? .voice
-    @State private var ollamaReady = false
-    @State private var ollamaModels: [String] = []
-    @State private var keys: Set<String> = []
-    @StateObject private var downloads = VoiceDownloads()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(tab == .cleanup ? "Apple Intelligence and Ollama run on this Mac. OpenAI and Anthropic are optional, use your own key, and send only text. SilentType never downloads cleanup models." : "Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
-                .foregroundStyle(.secondary)
-            Picker("", selection: $tab) {
-                Text("Voice").tag(ModelInfo.Kind.voice)
-                Text("Lips").tag(ModelInfo.Kind.lips)
-                Text("Cleanup").tag(ModelInfo.Kind.cleanup)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
-
-            if tab == .cleanup {
-                sectionHeader("Offline", detail: "Runs on this Mac. Nothing leaves it.")
-                cards(models.filter { $0.runsOn != "Cloud" })
-                sectionHeader("Online", detail: "Uses your own key and sends only the text.")
-                    .padding(.top, 8)
-                cards(models.filter { $0.runsOn == "Cloud" })
-            } else {
-                cards(models)
-            }
-        }
-        .onAppear(perform: refreshKeys)
-        .task {
-            ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
-            ollamaReady = !ollamaModels.isEmpty
-        }
-    }
-
-    private func sectionHeader(_ title: String, detail: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.headline)
-            Text(detail).font(.callout).foregroundStyle(.secondary)
-        }
-    }
-
-    private func cards(_ list: [ModelInfo]) -> some View {
-        ForEach(list) { m in
-            ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m),
-                      download: download(m), progress: downloads.progress[m.id], use: use(m)) {
-                if let account = account(m) {
-                    Divider().padding(.vertical, 2)
-                    KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
-                }
-            }
-        }
-    }
-
-    private func download(_ m: ModelInfo) -> (() -> Void)? {
-        guard m.kind == .voice, m.available, m.id != engine.settings.voiceModel, !downloads.installed.contains(m.id) else { return nil }
-        return { downloads.download(m.id) }
-    }
-
-    private var models: [ModelInfo] {
-        switch tab {
-        case .voice: return ModelCatalog.voice
-        case .lips: return ModelCatalog.lips
-        case .cleanup: return ModelCatalog.cleanup
-        }
-    }
-
-    private func account(_ m: ModelInfo) -> String? {
-        switch m.id {
-        case "openai": return Keychain.openAI
-        case "anthropic": return Keychain.anthropic
-        default: return nil
-        }
-    }
-
-    private func refreshKeys() {
-        keys = Set([Keychain.openAI, Keychain.anthropic].filter { Keychain.get($0) != nil })
-    }
-
-    /// Picked, but can't run yet: Apple Intelligence covers until a key is saved.
-    private func needsKey(_ m: ModelInfo) -> Bool {
-        guard let account = account(m) else { return false }
-        let picked = (m.id == "openai" && engine.settings.cleanup == .openAI) || (m.id == "anthropic" && engine.settings.cleanup == .anthropic)
-        return picked && !keys.contains(account)
-    }
-
-    private func inUse(_ m: ModelInfo) -> Bool {
-        switch m.id {
-        case engine.settings.voiceModel: return true
-        case "auto-avsr-vsr": return engine.lipModelReady
-        case "my-lip-adapter": return engine.learning.adapterInstalled
-        case "apple-intelligence":
-            if [.appleIntelligence, .automatic].contains(engine.settings.cleanup) { return true }
-            if engine.settings.cleanup == .ollama { return !ollamaReady }
-            if engine.settings.cleanup == .openAI { return !keys.contains(Keychain.openAI) }
-            if engine.settings.cleanup == .anthropic { return !keys.contains(Keychain.anthropic) }
-            return false
-        case "ollama": return engine.settings.cleanup == .ollama && ollamaReady && !S1Mini.matches(engine.settings.ollamaModel)
-        case "s1-mini": return engine.settings.cleanup == .ollama && S1Mini.matches(engine.settings.ollamaModel) && S1Mini.installed(in: ollamaModels) != nil
-        case "openai": return engine.settings.cleanup == .openAI && keys.contains(Keychain.openAI)
-        case "anthropic": return engine.settings.cleanup == .anthropic && keys.contains(Keychain.anthropic)
-        default: return false
-        }
-    }
-
-    private func status(_ m: ModelInfo) -> String {
-        switch m.id {
-        case engine.settings.voiceModel: return engine.speechReady ? "On this Mac" : engine.speechStatusText
-        case "auto-avsr-vsr": return engine.lipModelReady ? "Installed" : "Not installed"
-        case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
-        case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
-        case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
-        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil ? "Installed in Ollama. Ready to use." : "To install, run in Terminal: \(S1Mini.pullCommand)"
-        case "openai": return keys.contains(Keychain.openAI) ? "Model \(engine.settings.openAIModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
-        case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
-        default:
-            guard m.kind == .voice else { return "" }
-            guard m.available else { return "Coming soon to SilentType" }
-            if let p = downloads.progress[m.id] { return "Downloading\u{2026} \(Int(p * 100))%" }
-            if let e = downloads.failures[m.id] { return "Download failed: \(e)" }
-            return downloads.installed.contains(m.id) ? "On this Mac. Ready to use." : "Not downloaded yet"
-        }
-    }
-
-    private func use(_ m: ModelInfo) -> (() -> Void)? {
-        switch m.kind {
-        case .voice:
-            guard m.available, m.id != engine.settings.voiceModel, downloads.installed.contains(m.id) else { return nil }
-            return { engine.update { $0.voiceModel = m.id } }
-        case .cleanup:
-            if m.id == "s1-mini" {
-                guard let tag = S1Mini.installed(in: ollamaModels), !inUse(m) else { return nil }
-                return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = tag } }
-            }
-            let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
-            return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
-        case .lips: return nil
-        }
-    }
-}
-
-struct ModelCard<Extra: View>: View {
-    let model: ModelInfo
-    let status: String
-    let inUse: Bool
-    var needsKey = false
-    var download: (() -> Void)? = nil
-    var progress: Double? = nil
-    let use: (() -> Void)?
-    @ViewBuilder var extra: Extra
-
-    var body: some View {
-        Card(padding: 18) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(model.name).font(.system(size: 15, weight: .semibold))
-                            ForEach(model.badges, id: \.self) { b in
-                                Text(b).font(.system(size: 10, weight: .semibold))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Theme.violet.opacity(0.15), in: Capsule())
-                            }
-                        }
-                        Text(model.bestFor)
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 12)
-                    Group {
-                        if inUse {
-                            StatusChip(text: "In use", color: Theme.green)
-                        } else if needsKey {
-                            StatusChip(text: "Needs key", color: .orange)
-                        } else if let progress {
-                            HStack(spacing: 8) {
-                                ProgressView(value: progress).frame(width: 110)
-                                Text("\(Int(progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                    .frame(width: 34, alignment: .trailing)
-                            }
-                            .padding(.top, 8)
-                        } else if let download {
-                            HStack(spacing: 8) {
-                                Button("Download", action: download).controlSize(.large)
-                                Button("Use") {}.buttonStyle(PrimaryButtonStyle()).disabled(true).opacity(0.4)
-                                    .help("Download the model first")
-                            }
-                        } else if let use {
-                            Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
-                        }
-                    }
-                    .fixedSize()
-                }
-                Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 14) {
-                    GridRow {
-                        Dots(label: "Speed", value: model.speed).frame(width: 110, alignment: .leading)
-                        Dots(label: "Accuracy", value: model.accuracy).frame(width: 110, alignment: .leading)
-                        Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB").frame(width: 100, alignment: .leading)
-                        Fact(label: "Languages", value: model.languages)
-                    }
-                }
-                if !status.isEmpty {
-                    Text(status).font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                extra
-            }
-        }
-    }
-}
-
-extension ModelCard where Extra == EmptyView {
-    init(model: ModelInfo, status: String, inUse: Bool, needsKey: Bool = false, use: (() -> Void)?) {
-        self.init(model: model, status: status, inUse: inUse, needsKey: needsKey, use: use) { EmptyView() }
-    }
-}
-
-struct Dots: View {
-    let label: String
-    let value: Int
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-            HStack(spacing: 3) {
-                ForEach(1...5, id: \.self) { i in
-                    Circle().fill(i <= value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.12)))
-                        .frame(width: 7, height: 7)
-                }
-            }
-            .help(value == 0 ? "Measured after training" : "\(value) of 5")
         }
     }
 }
@@ -778,6 +552,7 @@ struct WritingPage: View {
 
 struct SettingsPage: View {
     @ObservedObject var engine: DictationEngine
+    var go: (MainWindow.Page) -> Void = { _ in }
     @State private var cameras: [Camera.Device] = []
     @State private var mics: [AudioDevices.Input] = []
     @State private var copied: String?
@@ -845,40 +620,20 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. Apple Intelligence and Ollama stay on this Mac; OpenAI and Anthropic send text only, with your key.")
+                SectionTitle(title: "Cleanup", detail: "Tidies punctuation and filler words. Choose the AI, add keys and test them in Models.")
                 Card {
-                    OptionRow(title: "Cleanup engine", help: engine.settings.cleanup.explanation) {
-                        Picker("", selection: binding(\.cleanup)) {
-                            ForEach(CleanupEngine.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 190)
+                    OptionRow(title: cleanupSummary, help: engine.settings.cleanup.explanation) {
+                        Button("Change…") { go(.models) }.buttonStyle(QuietButtonStyle())
                     }
-                    if engine.settings.cleanup == .ollama {
-                        Divider()
-                        OptionRow(title: "Ollama model", help: ollamaModels.isEmpty ? "Ollama isn't running or has no models. SilentType never downloads one." : "Models you already have in Ollama on this Mac.") {
-                            Picker("", selection: binding(\.ollamaModel)) {
-                                ForEach(Array(Set(ollamaModels + [engine.settings.ollamaModel])).sorted(), id: \.self) { Text($0).tag($0) }
-                            }.labelsHidden().frame(width: 220)
-                        }
+                    Divider()
+                    OptionRow(title: "Time limit", help: "If cleanup takes longer, SilentType types your words without it.") {
+                        Picker("", selection: binding(\.cleanupDeadline)) {
+                            Text("2 seconds").tag(2.0); Text("4 seconds").tag(4.0); Text("8 seconds").tag(8.0)
+                        }.labelsHidden().frame(width: 130)
                     }
-                    if engine.settings.cleanup == .openAI {
-                        Divider()
-                        OptionRow(title: "OpenAI API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
-                            KeyField(account: Keychain.openAI, provider: "OpenAI", settings: engine.settings)
-                        }
-                        Divider()
-                        OptionRow(title: "OpenAI model", help: "Default gpt-6-luna, the fastest and cheapest.") {
-                            TextField("", text: binding(\.openAIModel)).textFieldStyle(.roundedBorder).frame(width: 220)
-                        }
-                    }
-                    if engine.settings.cleanup == .anthropic {
-                        Divider()
-                        OptionRow(title: "Anthropic API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
-                            KeyField(account: Keychain.anthropic, provider: "Anthropic", settings: engine.settings)
-                        }
-                        Divider()
-                        OptionRow(title: "Claude model", help: "Default claude-haiku-5-5, the fastest Claude.") {
-                            TextField("", text: binding(\.anthropicModel)).textFieldStyle(.roundedBorder).frame(width: 220)
-                        }
+                    Divider()
+                    OptionRow(title: "Skip short dictations", help: "Under four words are typed straight away, with no AI.") {
+                        Toggle("", isOn: binding(\.skipShortCleanup)).labelsHidden().toggleStyle(.switch)
                     }
                 }
             }
@@ -930,6 +685,16 @@ struct SettingsPage: View {
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
         Binding(get: { engine.settings[keyPath: path] }, set: { v in engine.update { $0[keyPath: path] = v } })
+    }
+
+    private var cleanupSummary: String {
+        let s = engine.settings
+        switch s.cleanup {
+        case .ollama: return "Ollama · \(s.ollamaModel)"
+        case .openAI: return "OpenAI · \(s.openAIModel)"
+        case .anthropic: return "Anthropic · \(s.anthropicModel)"
+        default: return s.cleanup.label
+        }
     }
 
     private func copyButton(_ id: String, _ text: String) -> some View {

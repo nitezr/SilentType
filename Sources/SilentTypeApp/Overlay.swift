@@ -79,7 +79,11 @@ struct OverlayView: View {
         case .transcribing, .polishing:
             ProgressView().controlSize(.small).tint(.white)
         case .typed:
-            Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.green)
+            if engine.cleanupNote != nil {
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.amber)
+            } else {
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.green)
+            }
         case .problem:
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.amber)
         case .idle:
@@ -94,7 +98,7 @@ struct OverlayView: View {
             return engine.draft.isEmpty ? nil : engine.draft
         case .transcribing: return nil
         case .polishing: return nil
-        case .typed(let text): return text
+        case .typed(let text): return engine.cleanupNote ?? text
         case .problem(let why): return why
         case .idle: return nil
         }

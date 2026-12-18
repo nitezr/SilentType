@@ -73,9 +73,9 @@ public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .automatic: return "Apple Intelligence, on this Mac."
+        case .automatic: return "Apple Intelligence first, then Ollama if Apple can't. Never uses the cloud."
         case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
-        case .ollama: return "Any model you have already installed in Ollama on this Mac. SilentType never downloads one."
+        case .ollama: return "Any model you have in Ollama on this Mac. SilentType only downloads one when you click Download."
         case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
         case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."
         case .off: return "Types exactly what was recognised, with basic capitals and punctuation."
@@ -120,6 +120,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var appPrompts: [String: String] = [:]
     /// Drop um, uh, erm and hmm before cleanup.
     public var removeFillers = true
+    /// Seconds cleanup may take before SilentType types the text without it.
+    public var cleanupDeadline: Double = 4
+    /// Type dictations under four words straight away, without AI cleanup.
+    public var skipShortCleanup = true
     /// What happens to music and videos while you dictate.
     public var mediaAction: MediaAction = .pause
     /// Apps SilentType never reads context from (bundle identifiers).
@@ -159,6 +163,8 @@ public struct Settings: Codable, Equatable, Sendable {
         defaultPrompt = try? c.decode(String.self, forKey: .defaultPrompt)
         appPrompts = v(.appPrompts, d.appPrompts)
         removeFillers = v(.removeFillers, d.removeFillers)
+        cleanupDeadline = v(.cleanupDeadline, d.cleanupDeadline)
+        skipShortCleanup = v(.skipShortCleanup, d.skipShortCleanup)
         mediaAction = v(.mediaAction, d.mediaAction)
         saveHistory = v(.saveHistory, d.saveHistory)
         historyDays = v(.historyDays, d.historyDays)

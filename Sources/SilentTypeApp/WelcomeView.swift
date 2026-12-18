@@ -49,7 +49,7 @@ struct WelcomeView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Feature(symbol: "waveform", title: "Starts as voice dictation", text: "Hold a key while you talk, or tap it to start and tap again to stop. Your words appear wherever you're typing.")
                 Feature(symbol: "mouth", title: "Learns your lips as you go", text: "Each dictation also teaches it how your lips move. After about \(Learning.typicalClipsNeeded)–200, you can switch the voice off.")
-                Feature(symbol: "lock.shield", title: "Private by design", text: "Speech, lips and cleanup all run on this Mac. Nothing is sent anywhere.")
+                Feature(symbol: "lock.shield", title: "Private by design", text: "Speech, lips and cleanup run on this Mac. Cloud cleanup is optional and off unless you add your own key.")
             }
             .padding(.top, 8)
         }

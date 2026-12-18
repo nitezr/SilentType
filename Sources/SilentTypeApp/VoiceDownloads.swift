@@ -30,6 +30,13 @@ final class VoiceDownloads: ObservableObject {
         installed = found
     }
 
+    /// Deletes the downloaded files for a voice model.
+    func remove(_ id: String) {
+        guard let v = Self.version(for: id) else { return }
+        try? FileManager.default.removeItem(at: AsrModels.defaultCacheDirectory(for: v))
+        refresh()
+    }
+
     func download(_ id: String) {
         guard let v = Self.version(for: id), progress[id] == nil else { return }
         failures[id] = nil

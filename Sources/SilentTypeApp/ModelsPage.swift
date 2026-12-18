@@ -1,0 +1,598 @@
+import SilentKit
+import SwiftUI
+
+/// Models: one compact table per job (dictation, lip reading, AI cleanup), each row selectable in place.
+struct ModelsPage: View {
+    enum Section: String { case voice, lips, cleanup }
+    enum Source { case local, keys }
+
+    @ObservedObject var engine: DictationEngine
+    @State private var section: Section = Section(rawValue: UserDefaults.standard.string(forKey: "debugModelsTab") ?? "") ?? .voice
+    @State private var source: Source = .local
+    @State private var ollamaModels: [String] = []
+    @State private var keys: Set<String> = []
+    @State private var tests: [String: (ok: Bool, text: String)] = [:]
+    @State private var testing: Set<String> = []
+    @State private var editingKey: String?
+    @State private var removing: ModelInfo?
+    @State private var copiedCommand = false
+    @State private var pull: OllamaPull.Progress?
+    @State private var pullError: String?
+    @StateObject private var downloads = VoiceDownloads()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .bottom, spacing: 26) {
+                sectionTab("Dictation", .voice)
+                sectionTab("Lip reading", .lips)
+                sectionTab("AI cleanup", .cleanup)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(subtitle).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if section == .cleanup {
+                    sourceTab("On this Mac", .local)
+                    sourceTab("Your API keys", .keys)
+                }
+            }
+            Divider().padding(.top, -6)
+
+            switch section {
+            case .voice: scoreTable(ModelCatalog.voice.filter(\.available), footer: true)
+            case .lips: scoreTable(ModelCatalog.lips, footer: false)
+            case .cleanup: cleanupTable
+            }
+        }
+        .onAppear(perform: refreshKeys)
+        .task {
+            // Keep checking Ollama while this page is open, so a model you pull shows up by itself.
+            while !Task.isCancelled {
+                let found = await OllamaCleanup.installedModels(settings: engine.settings)
+                if found != ollamaModels { ollamaModels = found }
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+        .confirmationDialog("Remove \(removing?.name ?? "this model")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+            Button("Remove", role: .destructive) { if let m = removing { downloads.remove(m.id) }; removing = nil }
+        } message: {
+            Text("This frees \(removing.map { "\($0.downloadMB) MB" } ?? "space"). Other apps that share this copy, such as FluidVoice, will need to download it again.")
+        }
+    }
+
+    private var subtitle: String {
+        switch section {
+        case .voice: return "Pick the model that turns your voice into text. Every one runs on this Mac."
+        case .lips: return "The lip reader starts from a research model and learns your lips as you dictate."
+        case .cleanup: return source == .local
+            ? "Optional. Pick the AI that tidies your text. These run on this Mac."
+            : "Optional. Your own key; only the text is sent, never audio or video."
+        }
+    }
+
+    // MARK: Tabs
+
+    private func sectionTab(_ title: String, _ value: Section) -> some View {
+        Button { section = value } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(section == value ? Color.primary : Color.secondary)
+                Capsule().fill(section == value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear)).frame(height: 3)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sourceTab(_ title: String, _ value: Source) -> some View {
+        Button { source = value } label: {
+            VStack(spacing: 5) {
+                Text(title).font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(source == value ? Color.primary : Color.secondary)
+                Capsule().fill(source == value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear)).frame(height: 2)
+            }
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Dictation and lip reading
+
+    private func scoreTable(_ models: [ModelInfo], footer: Bool) -> some View {
+        ModelTable {
+            HStack(spacing: 14) {
+                Text("MODEL").padding(.leading, 70)
+                Spacer()
+                Text("ACCURACY").frame(width: 76, alignment: .leading)
+                Text("SPEED").frame(width: 64, alignment: .leading)
+                Text("FEATURES").frame(width: 124, alignment: .leading)
+            }
+        } rows: {
+            ForEach(Array(models.enumerated()), id: \.element.id) { i, m in
+                if i > 0 { Divider() }
+                scoreRow(m)
+            }
+        } footer: {
+            if footer {
+                HStack(spacing: 14) {
+                    Text(storageText).foregroundStyle(.secondary)
+                    Button("Show in Finder") {
+                        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                            .appendingPathComponent("FluidAudio/Models")
+                        NSWorkspace.shared.open(dir)
+                    }
+                    .buttonStyle(.link)
+                    Spacer()
+                    Text("Ratings are relative, for comparing models.").foregroundStyle(.tertiary)
+                }
+            } else {
+                Text("Accuracy for your lip adapter is measured as you dictate.").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func scoreRow(_ m: ModelInfo) -> some View {
+        let selected = inUse(m)
+        return HStack(alignment: .center, spacing: 14) {
+            Radio(on: selected, enabled: use(m) != nil) { use(m)?() }
+            ModelTile(id: m.id)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(m.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).fixedSize()
+                    if let badge = m.badges.first(where: { $0 == "Recommended" }) { Badge(text: badge, strong: true) }
+                }
+                Text(m.bestFor).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                voiceActions(m).padding(.top, 2)
+            }
+            Spacer(minLength: 8)
+            Score(value: m.accuracy).frame(width: 76, alignment: .leading)
+            Score(value: m.speed).frame(width: 64, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Feature(text: m.downloadMB == 0 ? "No download" : sizeText(m.downloadMB))
+                Feature(text: m.languages.hasPrefix("English") && !m.languages.contains("+") && !m.languages.contains("more") ? "English" : "Multilingual")
+                if m.ramMB > 0 && fits(m) { Feature(text: "Fits your Mac") }
+            }
+            .frame(width: 124, alignment: .leading)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(selected ? Theme.violet.opacity(0.09) : Color.clear)
+        .opacity(m.available ? 1 : 0.55)
+    }
+
+    @ViewBuilder private func voiceActions(_ m: ModelInfo) -> some View {
+        if !m.available {
+            Text(m.kind == .lips ? "Unlocks after about 100 dictations" : "Coming soon").font(.caption).foregroundStyle(.secondary)
+        } else if m.kind == .lips {
+            Text(m.id == "auto-avsr-vsr" ? (engine.lipModelReady ? "Installed" : "Not installed") : (engine.learning.adapterInstalled ? "Trained" : "Not trained yet"))
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let p = downloads.progress[m.id] {
+            HStack(spacing: 8) {
+                ProgressView(value: p).frame(width: 140)
+                Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        } else if inUse(m) {
+            Text(engine.speechReady ? "In use" : engine.speechStatusText).font(.caption).foregroundStyle(Theme.green)
+        } else if downloads.installed.contains(m.id) {
+            LinkButton(title: "Remove", icon: "trash", tint: .red) { removing = m }
+        } else {
+            HStack(spacing: 12) {
+                LinkButton(title: "Download", icon: "arrow.down.circle", tint: Theme.violet) { downloads.download(m.id) }
+                if let e = downloads.failures[m.id] { Text("Failed: \(e)").font(.caption).foregroundStyle(.red).lineLimit(1) }
+            }
+        }
+    }
+
+    // MARK: AI cleanup
+
+    private var cleanupTable: some View {
+        let rows = ModelCatalog.cleanup.filter { ($0.runsOn == "Cloud") == (source == .keys) }
+        return ModelTable {
+            HStack(spacing: 14) {
+                Text("MODEL").padding(.leading, 70)
+                Spacer()
+                Text("STATUS").frame(width: 160, alignment: .leading)
+                Color.clear.frame(width: 28, height: 1)
+            }
+        } rows: {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { i, m in
+                if i > 0 { Divider() }
+                cleanupRow(m)
+            }
+        } footer: {
+            HStack(spacing: 18) {
+                if source == .local {
+                    Link(destination: URL(string: "https://ollama.com/search")!) {
+                        Label("Find more Ollama models", systemImage: "plus")
+                    }
+                    Text("Cleanup models download only when you click Download.").foregroundStyle(.secondary)
+                } else {
+                    Label("Keys live in your Mac's Keychain.", systemImage: "lock.fill").foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+        }
+    }
+
+    private func cleanupRow(_ m: ModelInfo) -> some View {
+        let selected = inUse(m)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                Radio(on: selected, enabled: use(m) != nil) { use(m)?() }
+                ModelTile(id: m.id)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(m.name).font(.system(size: 14, weight: .semibold))
+                        if m.id == "s1-mini" { Text("by Superwhisper").font(.callout).foregroundStyle(.secondary) }
+                    }
+                    Text(detail(m)).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                        .lineLimit(2).textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+                let s = status(m)
+                HStack(spacing: 6) {
+                    if testing.contains(m.id) { ProgressView().controlSize(.mini) } else { Circle().fill(s.color).frame(width: 7, height: 7) }
+                    Text(testing.contains(m.id) ? "Testing…" : s.text).font(.callout).foregroundStyle(.secondary)
+                }
+                .frame(width: 160, alignment: .leading)
+                menu(m).frame(width: 28)
+            }
+            if m.id == "s1-mini", S1Mini.installed(in: ollamaModels) == nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let p = pull {
+                        HStack(spacing: 10) {
+                            if let f = p.fraction { ProgressView(value: f).frame(width: 220) } else { ProgressView().controlSize(.small) }
+                            Text(p.fraction.map { "\(Int($0 * 100))%" } ?? p.status.capitalized)
+                                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Not downloaded yet. Click Download and it installs into Ollama on this Mac (484 MB).")
+                            .font(.callout).foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Button { startS1Pull() } label: { Label("Download", systemImage: "arrow.down.circle") }
+                                .buttonStyle(.borderedProminent)
+                            if pullError != nil {
+                                Link("Get Ollama", destination: URL(string: "https://ollama.com/download")!)
+                            }
+                        }
+                    }
+                    if let e = pullError {
+                        Text(e).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .controlSize(.regular)
+                .padding(.leading, 70)
+            }
+            if let t = tests[m.id], !t.ok {
+                Text(t.text).font(.caption).foregroundStyle(.orange).padding(.leading, 70)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let account = account(m), editingKey == m.id || !keys.contains(account) {
+                KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys(); editingKey = nil }
+                    .padding(.leading, 70)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(selected ? Theme.violet.opacity(0.09) : Color.clear)
+    }
+
+    private func detail(_ m: ModelInfo) -> String {
+        switch m.id {
+        case "apple-intelligence": return "Apple's on-device model."
+        case "ollama":
+            let others = ollamaModels.filter { !S1Mini.matches($0) }
+            if S1Mini.matches(engine.settings.ollamaModel) || !others.contains(engine.settings.ollamaModel) { return others.first ?? "No models installed" }
+            return engine.settings.ollamaModel
+        case "s1-mini": return S1Mini.installed(in: ollamaModels) ?? "Runs in Ollama · 484 MB · English"
+        case "openai": return engine.settings.openAIModel
+        case "anthropic": return engine.settings.anthropicModel
+        default: return m.bestFor
+        }
+    }
+
+    private func status(_ m: ModelInfo) -> (text: String, color: Color) {
+        if let t = tests[m.id] { return t.ok ? ("Connection tested", Theme.green) : ("Test failed", .orange) }
+        switch m.id {
+        case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? ("Ready", Theme.green) : ("Turned off in macOS", .orange)
+        case "ollama": return ollamaModels.contains(where: { !S1Mini.matches($0) }) ? ("Running", Theme.green) : ("Not running", .orange)
+        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil ? ("Installed", Theme.green) : ("Not installed", .secondary)
+        default:
+            guard let account = account(m) else { return ("", .clear) }
+            return keys.contains(account) ? ("Key saved", Theme.green) : ("No key", .secondary)
+        }
+    }
+
+    private func menu(_ m: ModelInfo) -> some View {
+        Menu {
+            Button("Test connection") { test(m) }.disabled(!canTest(m))
+            if m.id == "ollama" {
+                Menu("Model") {
+                    ForEach(ollamaModels.filter { !S1Mini.matches($0) }, id: \.self) { name in
+                        Button(name) { engine.update { $0.cleanup = .ollama; $0.ollamaModel = name } }
+                    }
+                }
+                Button("Refresh models") { Task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) } }
+            }
+            if m.id == "s1-mini" {
+                if S1Mini.installed(in: ollamaModels) == nil { Button("Download") { startS1Pull() }.disabled(pull != nil) }
+                Button("Copy Terminal command") { copy(S1Mini.pullCommand) }
+                Button("Refresh") { Task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) } }
+            }
+            if let account = account(m), keys.contains(account) {
+                Button("Change key…") { editingKey = m.id }
+                Button("Remove key", role: .destructive) {
+                    Keychain.set(nil, for: account); tests[m.id] = nil; refreshKeys()
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                .frame(width: 28, height: 22).contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func canTest(_ m: ModelInfo) -> Bool {
+        switch m.id {
+        case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable
+        case "ollama": return ollamaModels.contains(where: { !S1Mini.matches($0) })
+        case "s1-mini": return S1Mini.installed(in: ollamaModels) != nil
+        default: return account(m).map(keys.contains) ?? false
+        }
+    }
+
+    private func test(_ m: ModelInfo) {
+        var settings = engine.settings
+        switch m.id {
+        case "s1-mini": settings.ollamaModel = S1Mini.installed(in: ollamaModels) ?? settings.ollamaModel
+        case "ollama": if S1Mini.matches(settings.ollamaModel) { settings.ollamaModel = detail(m) }
+        default: break
+        }
+        let service: CleanupService?
+        switch m.id {
+        case "apple-intelligence": service = AppleIntelligenceCleanup()
+        case "ollama", "s1-mini": service = OllamaCleanup(settings: settings)
+        case "openai": service = OpenAICleanup(settings: settings)
+        case "anthropic": service = AnthropicCleanup(settings: settings)
+        default: service = nil
+        }
+        guard let service else { return }
+        testing.insert(m.id); tests[m.id] = nil
+        Task {
+            let request = CleanupRequest(source: .speech, candidates: ["um so can you send me the deck by uh friday no thursday"], words: [])
+            do {
+                let reply = try await service.clean(request)
+                tests[m.id] = reply.isEmpty ? (false, "It answered with nothing.") : (true, reply)
+            } catch {
+                tests[m.id] = (false, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+            testing.remove(m.id)
+        }
+    }
+
+    // MARK: Selection
+
+    private func account(_ m: ModelInfo) -> String? {
+        switch m.id {
+        case "openai": return Keychain.openAI
+        case "anthropic": return Keychain.anthropic
+        default: return nil
+        }
+    }
+
+    private func refreshKeys() {
+        keys = Set([Keychain.openAI, Keychain.anthropic].filter { Keychain.get($0) != nil })
+    }
+
+    private func inUse(_ m: ModelInfo) -> Bool {
+        let s = engine.settings
+        let ollamaOK = ollamaModels.contains(s.ollamaModel)
+        switch m.id {
+        case s.voiceModel: return true
+        case "auto-avsr-vsr": return engine.lipModelReady
+        case "my-lip-adapter": return engine.learning.adapterInstalled
+        case "apple-intelligence":
+            switch s.cleanup {
+            case .appleIntelligence, .automatic: return true
+            case .ollama: return !ollamaOK
+            case .openAI: return !keys.contains(Keychain.openAI)
+            case .anthropic: return !keys.contains(Keychain.anthropic)
+            default: return false
+            }
+        case "ollama": return s.cleanup == .ollama && ollamaOK && !S1Mini.matches(s.ollamaModel)
+        case "s1-mini": return s.cleanup == .ollama && ollamaOK && S1Mini.matches(s.ollamaModel)
+        case "openai": return s.cleanup == .openAI && keys.contains(Keychain.openAI)
+        case "anthropic": return s.cleanup == .anthropic && keys.contains(Keychain.anthropic)
+        default: return false
+        }
+    }
+
+    private func use(_ m: ModelInfo) -> (() -> Void)? {
+        guard !inUse(m), m.available else { return nil }
+        switch m.id {
+        case "apple-intelligence":
+            return AppleIntelligenceCleanup.isAvailable ? { engine.update { $0.cleanup = .appleIntelligence } } : nil
+        case "ollama":
+            let name = detail(m)
+            guard ollamaModels.contains(name) else { return nil }
+            return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = name } }
+        case "s1-mini":
+            guard let tag = S1Mini.installed(in: ollamaModels) else { return nil }
+            return { engine.update { $0.cleanup = .ollama; $0.ollamaModel = tag } }
+        case "openai":
+            return keys.contains(Keychain.openAI) ? { engine.update { $0.cleanup = .openAI } } : nil
+        case "anthropic":
+            return keys.contains(Keychain.anthropic) ? { engine.update { $0.cleanup = .anthropic } } : nil
+        default:
+            guard m.kind == .voice, downloads.installed.contains(m.id) else { return nil }
+            return { engine.update { $0.voiceModel = m.id } }
+        }
+    }
+
+    private func startS1Pull() {
+        guard pull == nil else { return }
+        pullError = nil
+        pull = .init(status: "starting", fraction: nil)
+        let settings = engine.settings
+        Task {
+            do {
+                try await OllamaPull.pull(OllamaPull.s1Model, settings: settings) { p in
+                    Task { @MainActor in pull = p }
+                }
+                ollamaModels = await OllamaCleanup.installedModels(settings: settings)
+            } catch {
+                pullError = error.localizedDescription
+            }
+            pull = nil
+        }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Fits comfortably when the model needs under a quarter of this Mac's memory.
+    private func fits(_ m: ModelInfo) -> Bool {
+        Double(m.ramMB) < Double(ProcessInfo.processInfo.physicalMemory) / 1_048_576 / 4
+    }
+
+    private var storageText: String {
+        let mb = ModelCatalog.voice.filter { downloads.installed.contains($0.id) }.reduce(0) { $0 + $1.downloadMB }
+        return "Voice models use \(sizeText(mb)) on this Mac"
+    }
+
+    private func sizeText(_ mb: Int) -> String {
+        mb >= 1000 ? String(format: "%.1f GB", Double(mb) / 1000) : "\(mb) MB"
+    }
+}
+
+// MARK: - Pieces
+
+/// A rounded table: header row, rows, optional footer.
+private struct ModelTable<Header: View, Rows: View, Footer: View>: View {
+    @ViewBuilder var header: Header
+    @ViewBuilder var rows: Rows
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+                .font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(.secondary)
+                .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            rows
+            if Footer.self != EmptyView.self {
+                Divider()
+                footer.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 11)
+            }
+        }
+        .background(Color.primary.opacity(0.035))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+    }
+}
+
+private extension ModelTable where Footer == EmptyView {
+    init(@ViewBuilder header: () -> Header, @ViewBuilder rows: () -> Rows) {
+        self.init(header: header, rows: rows) { EmptyView() }
+    }
+}
+
+private struct Radio: View {
+    let on: Bool
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().strokeBorder(on ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.25)), lineWidth: on ? 2 : 1.5)
+                if on { Circle().fill(Theme.accent).padding(5) }
+            }
+            .frame(width: 20, height: 20)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled && !on)
+        .help(on ? "In use" : enabled ? "Use this model" : "Not ready yet")
+    }
+}
+
+/// A small icon tile for each model family. Our own symbols, no third-party logos.
+private struct ModelTile: View {
+    let id: String
+
+    private var symbol: (String, Color) {
+        switch id {
+        case let s where s.hasPrefix("parakeet"): return ("waveform", Theme.violet)
+        case let s where s.hasPrefix("fluid"): return ("drop.fill", .cyan)
+        case let s where s.hasPrefix("cohere"): return ("circle.hexagongrid.fill", .orange)
+        case "apple-speech", "apple-intelligence": return ("apple.logo", .primary)
+        case "auto-avsr-vsr": return ("mouth.fill", Theme.pink)
+        case "my-lip-adapter": return ("person.crop.circle.badge.checkmark", Theme.green)
+        case "ollama": return ("shippingbox.fill", .primary)
+        case "s1-mini": return ("sparkles", Theme.violet)
+        case "openai": return ("cloud.fill", .teal)
+        case "anthropic": return ("asterisk", .orange)
+        default: return ("cpu", .secondary)
+        }
+    }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Color.primary.opacity(0.07))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            .overlay(Image(systemName: symbol.0).font(.system(size: 17, weight: .semibold)).foregroundStyle(symbol.1))
+            .frame(width: 38, height: 38)
+    }
+}
+
+private struct Score: View {
+    let value: Int
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "cellularbars", variableValue: Double(value) / 5)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(value == 0 ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(Theme.accent))
+            Text(value == 0 ? "—" : String(format: "%.1f", Double(value)))
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
+        }
+        .help(value == 0 ? "Measured after training" : "\(value) of 5")
+    }
+}
+
+private struct Feature: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Theme.green).frame(width: 6, height: 6)
+            Text(text).font(.system(size: 12))
+        }
+    }
+}
+
+private struct Badge: View {
+    let text: String
+    var strong = false
+    var body: some View {
+        Text(text).font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .foregroundStyle(strong ? Color.white : Color.primary)
+            .background(strong ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.violet.opacity(0.15)), in: Capsule())
+    }
+}
+
+private struct LinkButton: View {
+    let title: String
+    let icon: String
+    let tint: Color
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { Label(title, systemImage: icon).font(.callout) }
+            .buttonStyle(.plain)
+            .foregroundStyle(tint)
+    }
+}

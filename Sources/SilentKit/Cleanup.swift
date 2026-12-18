@@ -241,7 +241,7 @@ public struct OllamaCleanup: CleanupService {
 /// "S1-mini" by "Superwhisper": a 0.6B transcript normalizer, run through Ollama.
 /// It is not a chat model: it needs this exact system prompt and a control line, or it garbles the text.
 public enum S1Mini {
-    /// The command the person runs themselves. SilentType never downloads it.
+    /// Terminal fallback. The app can also pull it via Ollama's API when the user clicks Download.
     public static let pullCommand = "ollama pull hf.co/superwhisper/s1-mini-GGUF:Q4_K_M"
 
     static let system = "You are a text normalizer for speech-to-text transcripts. The input begins with a control line specifying the styling, structure, and context settings; clean the transcript to match those settings and output only the cleaned text."
@@ -305,23 +305,80 @@ public struct AppleIntelligenceCleanup: CleanupService {
 public enum CleanupError: LocalizedError {
     case unavailable(String)
     case badReply(String)
+    case timedOut(String, Double)
 
     public var errorDescription: String? {
         switch self {
         case .unavailable(let n): return "\(n) isn't available on this Mac."
         case .badReply(let n): return "\(n) didn't return any text."
+        case .timedOut(let n, let s): return "\(n) didn't answer within \(Int(s)) s."
         }
     }
 }
 
 /// Picks the engine from settings, and falls back to basic rules if it fails.
+public struct CleanupResult: Sendable {
+    public var text: String
+    /// The engine that produced the text.
+    public var engine: String
+    /// Why the chosen engine didn't do the job, if it didn't.
+    public var problem: String?
+    /// True when no AI touched the text because every engine failed.
+    public var fellBack: Bool
+}
+
 public enum Cleanup {
     public static func run(_ request: CleanupRequest, settings: Settings) async -> (text: String, engine: String) {
-        if request.style == .verbatim { return (request.candidates.first ?? "", "None") }
-        for engine in await chain(settings: settings) {
-            if let text = try? await engine.clean(request), !text.isEmpty, sane(text, for: request) { return (text, engine.name) }
+        let r = await runDetailed(request, settings: settings)
+        return (r.text, r.engine)
+    }
+
+    public static func runDetailed(_ request: CleanupRequest, settings: Settings) async -> CleanupResult {
+        let original = request.candidates.first ?? ""
+        if request.style == .verbatim { return CleanupResult(text: original, engine: "None", problem: nil, fellBack: false) }
+        let rules = { RulesCleanup.format(original, style: request.style) }
+        if settings.skipShortCleanup, request.source == .speech, original.split(whereSeparator: \.isWhitespace).count < 4 {
+            return CleanupResult(text: rules(), engine: "Short, typed as said", problem: nil, fellBack: false)
         }
-        return (RulesCleanup.format(request.candidates.first ?? "", style: request.style), RulesCleanup().name)
+        let engines = await chain(settings: settings)
+        var failures: [String] = []
+        for engine in engines {
+            do {
+                let text = try await withDeadline(settings.cleanupDeadline, name: engine.name) { try await engine.clean(request) }
+                if text.isEmpty { failures.append("\(engine.name) returned nothing"); continue }
+                guard sane(text, for: request) else { failures.append("\(engine.name) changed your words too much"); continue }
+                return CleanupResult(text: text, engine: engine.name, problem: failures.isEmpty ? nil : failures.joined(separator: "; "), fellBack: false)
+            } catch {
+                failures.append(reason(error, engine: engine.name))
+            }
+        }
+        let problem: String? = settings.cleanup == .off ? nil : (failures.isEmpty ? "No cleanup engine is available" : failures.joined(separator: "; "))
+        return CleanupResult(text: rules(), engine: RulesCleanup().name, problem: problem, fellBack: settings.cleanup != .off)
+    }
+
+    static func reason(_ error: Error, engine: String) -> String {
+        if let e = error as? URLError {
+            switch e.code {
+            case .cannotConnectToHost, .cannotFindHost: return "\(engine) isn't running"
+            case .notConnectedToInternet, .networkConnectionLost: return "No internet for \(engine)"
+            case .timedOut: return "\(engine) didn't answer in time"
+            default: break
+            }
+        }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    static func withDeadline<T: Sendable>(_ seconds: Double, name: String, _ op: @escaping @Sendable () async throws -> T) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await op() }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(max(seconds, 0.5) * 1_000_000_000))
+                throw CleanupError.timedOut(name, seconds)
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else { throw CleanupError.unavailable(name) }
+            return first
+        }
     }
 
     /// Guards against a model answering the dictation instead of tidying it.
@@ -349,7 +406,8 @@ public enum Cleanup {
         case .openAI: return (OpenAICleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .anthropic: return (AnthropicCleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .automatic:
-            return AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
+            // Apple Intelligence first, then Ollama. Never the cloud.
+            return apple + (ollama.map { [$0] } ?? [])
         }
     }
 }

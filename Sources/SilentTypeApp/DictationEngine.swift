@@ -26,6 +26,8 @@ final class DictationEngine: ObservableObject {
     @Published private(set) var speechState: SpeechEngine.State = .notLoaded
     @Published private(set) var lipModelReady = false
     @Published private(set) var lastEngine: String?
+    /// Shown in the pill after typing when cleanup failed or fell back.
+    @Published private(set) var cleanupNote: String?
     @Published private(set) var last: SilentKit.Dictation?
     @Published private(set) var clipCount = ClipStore.count
     @Published var settings = SilentKit.Settings.load()
@@ -304,7 +306,12 @@ final class DictationEngine: ObservableObject {
             let preset = style == .verbatim ? nil : settings.prompt(for: snapshot?.bundleID)
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
                                          extra: preset?.instruction, keepFillers: !settings.removeFillers)
-            let cleaned = await Cleanup.run(request, settings: preset?.applied(to: settings) ?? settings)
+            let cleaned = await Cleanup.runDetailed(request, settings: preset?.applied(to: settings) ?? settings)
+            if let problem = cleaned.problem {
+                cleanupNote = cleaned.fellBack ? "Typed without cleanup · \(problem)" : "Cleaned by \(cleaned.engine) · \(problem)"
+            } else {
+                cleanupNote = nil
+            }
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
@@ -323,8 +330,9 @@ final class DictationEngine: ObservableObject {
                 clipCount = ClipStore.count
                 if clipCount % 25 == 0 { checkLipReadiness() }
             }
-            let record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
+            var record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
                                              app: snapshot?.appName, clipID: clipID)
+            record.cleanupProblem = cleaned.problem
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
             show(.typed(text))

@@ -12,6 +12,8 @@ public struct Dictation: Codable, Equatable, Sendable {
     public var app: String?
     /// The lip clip recorded alongside, if any.
     public var clipID: String?
+    /// Set when cleanup failed or fell back, with the reason.
+    public var cleanupProblem: String?
 
     public init(date: Date = Date(), mode: String, raw: [String], text: String, engine: String, app: String?, clipID: String? = nil) {
         self.date = date
@@ -32,6 +34,7 @@ public struct Dictation: Codable, Equatable, Sendable {
         engine = (try? c.decode(String.self, forKey: .engine)) ?? ""
         app = try? c.decode(String.self, forKey: .app)
         clipID = try? c.decode(String.self, forKey: .clipID)
+        cleanupProblem = try? c.decode(String.self, forKey: .cleanupProblem)
     }
 }
 
