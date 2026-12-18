@@ -20,11 +20,18 @@
 - **Fast voice dictation from day one.** Parakeet TDT v3 runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
-- **100% on device.** Speech, lip reading and cleanup all run on your Mac. Nothing is sent anywhere, and audio is never kept.
+- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
-- **Per-app writing style.** Casual in chat, formal in email, exact in code.
-- **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation.
+- **Per-app modes.** Pick a writing style and an AI prompt for each app: casual in chat, a polished email in Mail, exact in code.
+- **Custom AI prompts.** Saved instructions like "Make it concise", "Bullet points" or "Polished email". Use one everywhere, per app, or write your own.
+- **Filler words removed.** Um, uh, erm and hmm are dropped automatically. Turn it off to keep every word.
+- **Music pauses while you talk.** Spotify, Music or YouTube pause when you start and resume when you stop, or just get quieter.
+- **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
+- **Everyday dictation basics.** Pick your microphone, start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
+- **History and stats.** Search, copy, delete or export past dictations, re-paste the last one from the menu, and see words today, speaking speed and time saved.
+- **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
+- **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
 - **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
 
 ## How it works
@@ -35,7 +42,7 @@ flowchart LR
     K --> C["Camera"]
     A --> S["Parakeet v3<br/>(speech, on-device)"]
     C --> M["Mouth clip<br/>(Apple Vision)"]
-    S --> P["Cleanup<br/>Apple Intelligence · Ollama"]
+    S --> P["Cleanup<br/>Apple Intelligence · Ollama · OpenAI · Anthropic"]
     X["Screen context + vocabulary"] --> P
     P --> T["Typed at your cursor"]
     S -. "label" .-> D["Lip learning<br/>(clips on this Mac)"]
@@ -53,8 +60,10 @@ flowchart LR
 | **Parakeet TDT v3** (default) | Speech to text, 25 languages | Neural Engine |
 | **Parakeet TDT v2** | Speech to text, English | Neural Engine |
 | **Auto-AVSR VSR** | Lip reading | Core ML |
-| **Apple Intelligence** | Cleanup | On device, built into macOS 26 |
-| **Ollama `qwen3:4b-instruct`** | Cleanup | On device |
+| **Apple Intelligence** (default) | Cleanup | On device, built into macOS 26 |
+| **Ollama** | Cleanup | On device, any model you already have installed |
+| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, text only |
+| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, text only |
 
 ## Connect an AI agent
 

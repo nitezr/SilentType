@@ -50,13 +50,20 @@ public struct CleanupRequest: Sendable {
     public var words: [String]
     public var style: AppStyle
     public var screen: ScreenSnapshot?
+    /// The person's own instruction from a saved prompt, such as "Make it concise".
+    public var extra: String?
+    /// True when the person wants filler words kept.
+    public var keepFillers: Bool
 
-    public init(source: Source, candidates: [String], words: [String], style: AppStyle = .standard, screen: ScreenSnapshot? = nil) {
+    public init(source: Source, candidates: [String], words: [String], style: AppStyle = .standard, screen: ScreenSnapshot? = nil,
+                extra: String? = nil, keepFillers: Bool = false) {
         self.source = source
         self.candidates = candidates
         self.words = words
         self.style = style
         self.screen = screen
+        self.extra = extra
+        self.keepFillers = keepFillers
     }
 }
 
@@ -84,7 +91,12 @@ public enum CleanupPrompt {
     """
 
     public static func system(_ r: CleanupRequest) -> String {
-        (r.source == .speech ? speechSystem : lipsSystem) + "\n\n" + r.style.instruction
+        var s = (r.source == .speech ? speechSystem : lipsSystem) + "\n\n" + r.style.instruction
+        if r.keepFillers && r.source == .speech { s += "\nKeep filler words such as um and uh exactly where they were said." }
+        if let extra = r.extra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+            s += "\n\nThe person also asks: \(extra)\nStill reply with the finished text only."
+        }
+        return s
     }
 
     static func examples(_ source: CleanupRequest.Source) -> [(String, String)] {
@@ -271,20 +283,28 @@ public enum Cleanup {
     static func sane(_ text: String, for r: CleanupRequest) -> Bool {
         guard r.source == .speech, let original = r.candidates.first, !original.isEmpty else { return true }
         let ratio = Double(text.count) / Double(max(original.count, 1))
-        return ratio > 0.4 && ratio < 1.6
+        guard ratio > 0.4 && ratio < 1.6 else { return false }
+        let said = original.lowercased()
+        for extra in [r.screen?.windowTitle, r.screen?.appName] {
+            if let extra, extra.count > 2, text.lowercased().contains(extra.lowercased()), !said.contains(extra.lowercased()) {
+                return false
+            }
+        }
+        return true
     }
 
     static func chain(settings: Settings) async -> [CleanupService] {
         let ollama = OllamaCleanup(settings: settings)
+        // If the chosen engine has no key, isn't running or fails, Apple Intelligence covers on this Mac.
+        let apple: [CleanupService] = AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
         switch settings.cleanup {
         case .off: return []
         case .appleIntelligence: return [AppleIntelligenceCleanup()]
-        case .ollama: return ollama.map { [$0] } ?? []
+        case .ollama: return (ollama.map { [$0] } ?? []) + apple
+        case .openAI: return (OpenAICleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
+        case .anthropic: return (AnthropicCleanup(settings: settings).map { [$0] as [CleanupService] } ?? []) + apple
         case .automatic:
-            var engines: [CleanupService] = []
-            if let ollama, await ollama.isReady() { engines.append(ollama) }
-            if AppleIntelligenceCleanup.isAvailable { engines.append(AppleIntelligenceCleanup()) }
-            return engines
+            return AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []
         }
     }
 }

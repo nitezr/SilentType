@@ -11,8 +11,9 @@ final class AudioRecorder: @unchecked Sendable {
     /// 0–1, for the level meter.
     private(set) var level: Float = 0
 
-    func start() throws {
+    func start(deviceUID: String? = nil) throws {
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
+        AudioDevices.use(deviceUID, on: engine)
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0 else { throw RecorderError.noMicrophone }
@@ -21,6 +22,35 @@ final class AudioRecorder: @unchecked Sendable {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in self?.append(buffer) }
         engine.prepare()
         try engine.start()
+    }
+
+    /// What has been recorded so far, without stopping (for the live preview).
+    func snapshot() -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return samples
+    }
+
+    /// Reads an audio file as 16 kHz mono, for transcribing saved recordings.
+    static func load(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        guard let converter = AVAudioConverter(from: file.processingFormat, to: target),
+              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_768) else { throw RecorderError.unreadable }
+        var out: [Float] = []
+        while true {
+            try file.read(into: input)
+            if input.frameLength == 0 { break }
+            let capacity = AVAudioFrameCount(Double(input.frameLength) * 16_000 / file.processingFormat.sampleRate) + 64
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { break }
+            var fed = false
+            var error: NSError?
+            converter.convert(to: buffer, error: &error) { _, status in
+                if fed { status.pointee = .noDataNow; return nil }
+                fed = true; status.pointee = .haveData; return input
+            }
+            if let data = buffer.floatChannelData?[0] { out.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(buffer.frameLength))) }
+        }
+        return out
     }
 
     /// Stops and returns everything recorded.
@@ -56,6 +86,6 @@ final class AudioRecorder: @unchecked Sendable {
 }
 
 enum RecorderError: LocalizedError {
-    case noMicrophone
-    var errorDescription: String? { "No microphone found." }
+    case noMicrophone, unreadable
+    var errorDescription: String? { self == .noMicrophone ? "No microphone found." : "SilentType can't read that file. Try an audio file such as .m4a, .mp3 or .wav." }
 }

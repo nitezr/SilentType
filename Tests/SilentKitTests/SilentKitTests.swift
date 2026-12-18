@@ -52,7 +52,7 @@ final class SettingsTests: XCTestCase {
 
     func testDecodesOldFilesWithMissingKeys() throws {
         let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"cleanup":"claude","claudeModel":"x"}"#.utf8))
-        XCTAssertEqual(s.cleanup, .automatic)
+        XCTAssertEqual(s.cleanup, .appleIntelligence)
         XCTAssertEqual(s.voiceModel, "parakeet-tdt-v3")
         XCTAssertEqual(s.dictationKey, .rightOption)
     }
@@ -83,5 +83,35 @@ final class LearningTests: XCTestCase {
         var v = Vocabulary()
         XCTAssertTrue(v.learn(from: "ask pria about it", corrected: "ask Priya about it"))
         XCTAssertEqual(v.apply(to: "ask pria"), "ask Priya")
+    }
+}
+
+final class FormattingTests: XCTestCase {
+    func testSpokenCommands() {
+        XCTAssertEqual(SpokenFormatting.apply("Hi team, new line thanks for today."), "Hi team,\nThanks for today.")
+        XCTAssertEqual(SpokenFormatting.apply("First point. New paragraph. second point."), "First point.\n\nSecond point.")
+        XCTAssertEqual(SpokenFormatting.apply("Shopping bullet point milk bullet point eggs"), "Shopping\n• Milk\n• Eggs")
+        XCTAssertEqual(SpokenFormatting.apply("Nothing to change here."), "Nothing to change here.")
+    }
+}
+
+
+final class FillerTests: XCTestCase {
+    func testRemovesFillers() {
+        XCTAssertEqual(Fillers.remove("Um, so can you uh send me the deck?"), "So can you send me the deck?")
+        XCTAssertEqual(Fillers.remove("I think, you know, it works."), "I think, it works.")
+        XCTAssertEqual(Fillers.remove("Hmm let me check the umbrella stand"), "Let me check the umbrella stand")
+        XCTAssertEqual(Fillers.remove("Summer error"), "Summer error")
+    }
+
+    func testPromptForApp() {
+        var s = Settings()
+        XCTAssertNil(s.prompt(for: "com.apple.mail"))
+        s.defaultPrompt = "concise"
+        XCTAssertEqual(s.prompt(for: "com.apple.mail")?.id, "concise")
+        s.appPrompts["com.apple.mail"] = "email"
+        XCTAssertEqual(s.prompt(for: "com.apple.mail")?.id, "email")
+        s.appPrompts["com.tinyspeck.slackmacgap"] = "none"
+        XCTAssertNil(s.prompt(for: "com.tinyspeck.slackmacgap"))
     }
 }

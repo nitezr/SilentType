@@ -41,8 +41,13 @@ done
 cp "$MODELS/vocab.txt" "$APP/Contents/Resources/Models/"
 
 # Ad-hoc signature so macOS remembers the permissions you grant between builds.
-codesign --force --sign - "$APP/Contents/Helpers/silenttype"
-codesign --force --sign - --entitlements Resources/SilentType.entitlements "$APP"
+# Sign with a stable identity so macOS permissions (Input Monitoring, Accessibility) survive
+# rebuilds. Uses SILENTTYPE_SIGN_ID, else the first Apple Development identity, else ad hoc.
+SIGN_ID="${SILENTTYPE_SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+SIGN_ID="${SIGN_ID:--}"
+echo "Signing with: $SIGN_ID"
+codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" "$APP/Contents/Helpers/silenttype"
+codesign --force --options runtime --timestamp=none --sign "$SIGN_ID" --entitlements Resources/SilentType.entitlements "$APP"
 echo "Built $APP ($(du -sh "$APP" | cut -f1))"
 
 if [ "$INSTALL" = 1 ]; then

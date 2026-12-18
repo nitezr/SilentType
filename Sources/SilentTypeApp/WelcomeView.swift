@@ -47,7 +47,7 @@ struct WelcomeView: View {
             Text("SilentType").font(.system(size: 30, weight: .bold))
             Text("Dictation that learns to read your lips.").font(.title3).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 12) {
-                Feature(symbol: "waveform", title: "Starts as voice dictation", text: "Hold a key, talk, let go. Your words appear wherever you're typing.")
+                Feature(symbol: "waveform", title: "Starts as voice dictation", text: "Hold a key while you talk, or tap it to start and tap again to stop. Your words appear wherever you're typing.")
                 Feature(symbol: "mouth", title: "Learns your lips as you go", text: "Each dictation also teaches it how your lips move. After about \(Learning.typicalClipsNeeded)–200, you can switch the voice off.")
                 Feature(symbol: "lock.shield", title: "Private by design", text: "Speech, lips and cleanup all run on this Mac. Nothing is sent anywhere.")
             }
@@ -127,7 +127,7 @@ struct WelcomeView: View {
     private var tryIt: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Try it now").font(.title2.bold())
-            Text("Click in the box, hold **\(engine.settings.dictationKey.label)**, say a sentence, then let go.")
+            Text("Click in the box, then hold **\(engine.settings.dictationKey.label)** while you say a sentence, or tap it, talk, and tap again.")
             TextEditor(text: $tryText)
                 .font(.system(size: 15))
                 .frame(height: 120)
@@ -136,7 +136,8 @@ struct WelcomeView: View {
             Card(padding: 12) {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Cheat sheet").font(.headline)
-                    Cheat(keys: engine.settings.dictationKey.label, text: engine.settings.shortcutMode == .hold ? "Hold to dictate" : "Tap to start, tap to finish")
+                    Cheat(keys: engine.settings.dictationKey.label, text: "Hold while you talk")
+                    Cheat(keys: "Tap · Tap", text: "Hands-free: tap to start, tap to stop")
                     Cheat(keys: "Esc", text: "Cancel")
                     Cheat(keys: "⌥⇧V", text: "Paste the last dictation again")
                     Cheat(keys: "Menu bar", text: "Lip learning progress, models and settings")

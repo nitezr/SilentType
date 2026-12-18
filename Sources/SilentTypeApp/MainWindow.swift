@@ -5,7 +5,7 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, models, learning, vocabulary, writing, settings
+        case home, models, learning, airpods, vocabulary, writing, settings
         var id: String { rawValue }
 
         var title: String {
@@ -13,6 +13,7 @@ struct MainWindow: View {
             case .home: return "Home"
             case .models: return "Models"
             case .learning: return "Lip learning"
+            case .airpods: return "AirPods motion"
             case .vocabulary: return "Vocabulary"
             case .writing: return "Writing style"
             case .settings: return "Settings"
@@ -24,6 +25,7 @@ struct MainWindow: View {
             case .home: return "house"
             case .models: return "cpu"
             case .learning: return "mouth"
+            case .airpods: return "airpodspro"
             case .vocabulary: return "character.book.closed"
             case .writing: return "text.alignleft"
             case .settings: return "gearshape"
@@ -32,7 +34,7 @@ struct MainWindow: View {
     }
 
     @ObservedObject var engine: DictationEngine
-    @State var page: Page = .home
+    @State var page: Page = Page(rawValue: UserDefaults.standard.string(forKey: "debugPage") ?? "") ?? .home
 
     var body: some View {
         NavigationSplitView {
@@ -40,8 +42,10 @@ struct MainWindow: View {
                 Label(p.title, systemImage: p.symbol).tag(p)
             }
             .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 220)
-            .safeAreaInset(edge: .bottom) { PrivacyBadge().padding(12) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                PrivacyBadge().padding(.horizontal, 10).padding(.bottom, 12)
+            }
+            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
         } detail: {
             ScrollView {
                 Group {
@@ -49,7 +53,8 @@ struct MainWindow: View {
                     case .home: HomePage(engine: engine, go: { page = $0 })
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
-                    case .vocabulary: VocabularyView()
+                    case .airpods: AirPodsPage(engine: engine)
+                    case .vocabulary: VocabularyView(embedded: true)
                     case .writing: WritingPage(engine: engine)
                     case .settings: SettingsPage(engine: engine)
                     }
@@ -67,14 +72,19 @@ struct MainWindow: View {
 /// Always visible: the promise that nothing leaves the Mac.
 struct PrivacyBadge: View {
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "lock.shield.fill").foregroundStyle(Theme.green)
-            Text("Everything runs on this Mac. Nothing is sent anywhere.")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: "lock.shield.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.green)
+            Text("Your voice, video and lip data stay on this Mac.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(10)
-        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -85,6 +95,8 @@ struct HomePage: View {
     let go: (MainWindow.Page) -> Void
     @State private var fix = ""
     @State private var search = ""
+    @State private var showFile = false
+    @State private var historyVersion = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -97,6 +109,8 @@ struct HomePage: View {
                     Button("See lip learning") { go(.learning) }.buttonStyle(QuietButtonStyle())
                 }
             }
+
+            StatsStrip(stats: engine.stats, transcribe: { showFile = true })
 
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "How you dictate", detail: engine.settings.inputMode.explanation)
@@ -113,9 +127,7 @@ struct HomePage: View {
                 HStack(spacing: 12) {
                     Image(systemName: "keyboard").font(.title2).foregroundStyle(Theme.accent)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(engine.settings.shortcutMode == .hold
-                             ? "Hold **\(engine.settings.dictationKey.label)**, talk, let go."
-                             : "Tap **\(engine.settings.dictationKey.label)** to start, tap again to finish.")
+                        Text("Hold **\(engine.settings.dictationKey.label)** while you talk, or tap it to start and tap again to stop.")
                         Text("⌥⇧V pastes the last dictation again · Esc cancels").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -139,8 +151,13 @@ struct HomePage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "History", detail: "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy.")
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click to copy, right-click for more." : "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy, right-click for more.")
+                HStack(spacing: 10) {
+                    SearchField(text: $search).frame(maxWidth: 260)
+                    Spacer()
+                    Button("Export…", action: exportHistory).buttonStyle(.bordered)
+                }
+                let _ = historyVersion
                 let items = History.recent(limit: 200).reversed().filter { search.isEmpty || $0.text.localizedCaseInsensitiveContains(search) }
                 if items.isEmpty {
                     Text("Nothing yet. Your dictations will show up here.").foregroundStyle(.secondary)
@@ -159,10 +176,31 @@ struct HomePage: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Copy") { copy(d.text) }
+                        Button("Copy original") { copy(d.raw.first ?? d.text) }
+                        Divider()
+                        Button("Delete", role: .destructive) { History.delete(date: d.date); historyVersion += 1 }
+                    }
                     Divider()
                 }
             }
         }
+        .sheet(isPresented: $showFile) { FileTranscribeSheet(engine: engine) }
+        .onAppear { engine.refreshStats() }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    private func exportHistory() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "SilentType history.txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? History.exportText().write(to: url, atomically: true, encoding: .utf8)
     }
 
     private var headline: String {
@@ -216,10 +254,12 @@ struct ModelsPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var tab: ModelInfo.Kind = .voice
     @State private var ollamaReady = false
+    @State private var ollamaModels: [String] = []
+    @State private var keys: Set<String> = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
+        VStack(alignment: .leading, spacing: 16) {
+            Text(tab == .cleanup ? "Apple Intelligence and Ollama run on this Mac. OpenAI and Anthropic are optional, use your own key, and send only text. SilentType never downloads cleanup models." : "Every model runs on this Mac. Downloads happen once; after that SilentType works offline.")
                 .foregroundStyle(.secondary)
             Picker("", selection: $tab) {
                 Text("Voice").tag(ModelInfo.Kind.voice)
@@ -229,11 +269,18 @@ struct ModelsPage: View {
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
 
             ForEach(models) { m in
-                ModelCard(model: m, status: status(m), inUse: inUse(m), use: use(m))
+                ModelCard(model: m, status: status(m), inUse: inUse(m), needsKey: needsKey(m), use: use(m)) {
+                    if let account = account(m) {
+                        Divider().padding(.vertical, 2)
+                        KeyField(account: account, provider: m.name, settings: engine.settings) { refreshKeys() }
+                    }
+                }
             }
         }
+        .onAppear(perform: refreshKeys)
         .task {
-            if let o = OllamaCleanup(settings: engine.settings) { ollamaReady = await o.isReady() }
+            ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings)
+            ollamaReady = !ollamaModels.isEmpty
         }
     }
 
@@ -245,14 +292,39 @@ struct ModelsPage: View {
         }
     }
 
+    private func account(_ m: ModelInfo) -> String? {
+        switch m.id {
+        case "openai": return Keychain.openAI
+        case "anthropic": return Keychain.anthropic
+        default: return nil
+        }
+    }
+
+    private func refreshKeys() {
+        keys = Set([Keychain.openAI, Keychain.anthropic].filter { Keychain.get($0) != nil })
+    }
+
+    /// Picked, but can't run yet: Apple Intelligence covers until a key is saved.
+    private func needsKey(_ m: ModelInfo) -> Bool {
+        guard let account = account(m) else { return false }
+        let picked = (m.id == "openai" && engine.settings.cleanup == .openAI) || (m.id == "anthropic" && engine.settings.cleanup == .anthropic)
+        return picked && !keys.contains(account)
+    }
+
     private func inUse(_ m: ModelInfo) -> Bool {
         switch m.id {
         case engine.settings.voiceModel: return true
         case "auto-avsr-vsr": return engine.lipModelReady
         case "my-lip-adapter": return engine.learning.adapterInstalled
-        case "apple-intelligence": return engine.settings.cleanup == .appleIntelligence
-            || (engine.settings.cleanup == .automatic && !ollamaReady && AppleIntelligenceCleanup.isAvailable)
-        case "ollama-qwen3-4b": return engine.settings.cleanup == .ollama || (engine.settings.cleanup == .automatic && ollamaReady)
+        case "apple-intelligence":
+            if [.appleIntelligence, .automatic].contains(engine.settings.cleanup) { return true }
+            if engine.settings.cleanup == .ollama { return !ollamaReady }
+            if engine.settings.cleanup == .openAI { return !keys.contains(Keychain.openAI) }
+            if engine.settings.cleanup == .anthropic { return !keys.contains(Keychain.anthropic) }
+            return false
+        case "ollama": return engine.settings.cleanup == .ollama && ollamaReady
+        case "openai": return engine.settings.cleanup == .openAI && keys.contains(Keychain.openAI)
+        case "anthropic": return engine.settings.cleanup == .anthropic && keys.contains(Keychain.anthropic)
         default: return false
         }
     }
@@ -263,7 +335,9 @@ struct ModelsPage: View {
         case "auto-avsr-vsr": return engine.lipModelReady ? "Installed" : "Not installed"
         case "my-lip-adapter": return engine.learning.adapterInstalled ? "Trained" : "Trains after about 100 dictations"
         case "apple-intelligence": return AppleIntelligenceCleanup.isAvailable ? "Available" : "Turn on Apple Intelligence in System Settings"
-        case "ollama-qwen3-4b": return ollamaReady ? "Running" : "Install Ollama, then run: ollama pull qwen3:4b-instruct"
+        case "ollama": return ollamaReady ? "Installed: \(ollamaModels.joined(separator: ", ")) · using \(engine.settings.ollamaModel)" : "Ollama isn't running, or has no models. Install models in Ollama yourself."
+        case "openai": return keys.contains(Keychain.openAI) ? "Model \(engine.settings.openAIModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
+        case "anthropic": return keys.contains(Keychain.anthropic) ? "Model \(engine.settings.anthropicModel)" : "Paste your key below. Until then, Apple Intelligence does the cleanup."
         default: return m.kind == .voice ? "Downloads when chosen" : ""
         }
     }
@@ -272,24 +346,26 @@ struct ModelsPage: View {
         switch m.kind {
         case .voice: return m.id == engine.settings.voiceModel ? nil : { engine.update { $0.voiceModel = m.id } }
         case .cleanup:
-            let target: CleanupEngine = m.id == "apple-intelligence" ? .appleIntelligence : .ollama
+            let target: CleanupEngine = ["apple-intelligence": .appleIntelligence, "ollama": .ollama, "openai": .openAI, "anthropic": .anthropic][m.id] ?? .appleIntelligence
             return engine.settings.cleanup == target ? nil : { engine.update { $0.cleanup = target } }
         case .lips: return nil
         }
     }
 }
 
-struct ModelCard: View {
+struct ModelCard<Extra: View>: View {
     let model: ModelInfo
     let status: String
     let inUse: Bool
+    var needsKey = false
     let use: (() -> Void)?
+    @ViewBuilder var extra: Extra
 
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
+        Card(padding: 18) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(model.name).font(.system(size: 15, weight: .semibold))
                             ForEach(model.badges, id: \.self) { b in
@@ -298,29 +374,48 @@ struct ModelCard: View {
                                     .background(Theme.violet.opacity(0.15), in: Capsule())
                             }
                         }
-                        Text("\(model.publisher) · \(model.bestFor)").font(.callout).foregroundStyle(.secondary)
+                        Text(model.bestFor)
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
-                    if inUse {
-                        StatusChip(text: "In use", color: Theme.green)
-                    } else if let use {
-                        Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
+                    Spacer(minLength: 12)
+                    Group {
+                        if inUse {
+                            StatusChip(text: "In use", color: Theme.green)
+                        } else if needsKey {
+                            StatusChip(text: "Needs key", color: .orange)
+                        } else if let use {
+                            Button("Use", action: use).buttonStyle(PrimaryButtonStyle())
+                        }
+                    }
+                    .fixedSize()
+                }
+                Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 14) {
+                    GridRow {
+                        Dots(label: "Speed", value: model.speed).frame(width: 150, alignment: .leading)
+                        Dots(label: "Accuracy", value: model.accuracy).frame(width: 130, alignment: .leading)
+                        Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB").frame(width: 110, alignment: .leading)
+                        Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
+                    }
+                    GridRow {
+                        Fact(label: "Languages", value: model.languages)
+                        Fact(label: "Runs on", value: model.runsOn)
+                        Fact(label: "Licence", value: model.license).gridCellColumns(2)
                     }
                 }
-                HStack(spacing: 24) {
-                    Dots(label: "Speed", value: model.speed)
-                    Dots(label: "Accuracy", value: model.accuracy)
-                    Fact(label: "Download", value: model.downloadMB == 0 ? "None" : "\(model.downloadMB) MB")
-                    Fact(label: "Memory", value: model.ramMB == 0 ? "—" : "~\(model.ramMB) MB")
+                if !status.isEmpty {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 24) {
-                    Fact(label: "Languages", value: model.languages)
-                    Fact(label: "Runs on", value: model.runsOn)
-                    Fact(label: "Licence", value: model.license)
-                }
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                extra
             }
         }
+    }
+}
+
+extension ModelCard where Extra == EmptyView {
+    init(model: ModelInfo, status: String, inUse: Bool, needsKey: Bool = false, use: (() -> Void)?) {
+        self.init(model: model, status: status, inUse: inUse, needsKey: needsKey, use: use) { EmptyView() }
     }
 }
 
@@ -466,6 +561,7 @@ struct AccuracyChart: View {
 struct WritingPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var running: [NSRunningApplication] = []
+    @State private var editing: PromptPreset?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -480,18 +576,90 @@ struct WritingPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Style per app", detail: "How text is tidied in each app. Chat is casual, email is formal, code stays exact.")
+                SectionTitle(title: "Spoken commands", detail: "Say these while you dictate. They work in every mode.")
+                Card {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(SpokenFormatting.commands.enumerated()), id: \.offset) { i, c in
+                            if i > 0 { Divider().padding(.vertical, 8) }
+                            HStack {
+                                Text("“\(c.say)”").font(.system(size: 13, weight: .medium))
+                                Spacer()
+                                Text(c.does).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Clean-up", detail: "What the AI does with your words before they're typed.")
+                Card {
+                    OptionRow(title: "Remove filler words", help: "Drops um, uh, erm and hmm, and lets the AI drop false starts. Turn off to keep every word.") {
+                        Toggle("", isOn: Binding(get: { engine.settings.removeFillers }, set: { v in engine.update { $0.removeFillers = v } }))
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Default AI prompt", help: "Used in every app that doesn't have its own prompt below.") {
+                        Picker("", selection: Binding(get: { engine.settings.defaultPrompt ?? "" },
+                                                      set: { v in engine.update { $0.defaultPrompt = v.isEmpty ? nil : v } })) {
+                            Text("None").tag("")
+                            ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
+                        }.labelsHidden().frame(width: 200)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app.")
+                    Spacer()
+                    Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
+                }
+                Card {
+                    VStack(spacing: 0) {
+                        ForEach(Array(engine.settings.prompts.enumerated()), id: \.element.id) { i, preset in
+                            if i > 0 { Divider().padding(.vertical, 8) }
+                            HStack(alignment: .top, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(preset.name).font(.system(size: 13, weight: .medium))
+                                    Text(preset.instruction).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                                Spacer(minLength: 12)
+                                Button("Edit") { editing = preset }.controlSize(.small)
+                                Button(role: .destructive) { delete(preset) } label: { Image(systemName: "trash") }
+                                    .controlSize(.small).help("Delete this prompt")
+                            }
+                        }
+                        if engine.settings.prompts.isEmpty {
+                            Text("No prompts yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                Text("Prompts need AI cleanup (Apple Intelligence, Ollama, OpenAI or Anthropic). They're skipped in apps set to \u{201C}Exactly as said\u{201D}.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Per-app modes", detail: "A writing style and an AI prompt for each app. Chat can be casual, email polished, code exact.")
                 Card {
                     VStack(spacing: 0) {
                         ForEach(apps, id: \.id) { app in
                             HStack {
                                 if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 20, height: 20) }
-                                Text(app.name)
-                                Spacer()
+                                Text(app.name).lineLimit(1).truncationMode(.tail)
+                                Spacer(minLength: 8)
                                 Picker("", selection: styleBinding(app.id)) {
                                     ForEach(AppStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                                 }
-                                .labelsHidden().frame(width: 170)
+                                .labelsHidden().frame(width: 140)
+                                .help("Writing style")
+                                Picker("", selection: promptBinding(app.id)) {
+                                    Text("Default prompt").tag("")
+                                    Text("No prompt").tag("none")
+                                    ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
+                                }
+                                .labelsHidden().frame(width: 150)
+                                .help("AI prompt for this app")
                                 Toggle("Private", isOn: privateBinding(app.id)).toggleStyle(.checkbox)
                                     .help("Never read screen context in this app")
                             }
@@ -500,11 +668,31 @@ struct WritingPage: View {
                         }
                     }
                 }
-                Text("Apps you have open, plus any you've set a style for. Everything else uses Standard.")
+                Text("Apps you have open, plus any you've set up. Everything else uses Standard and the default prompt.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
+        .sheet(item: $editing) { preset in
+            PromptEditor(preset: preset) { saved in
+                engine.update { s in
+                    if let i = s.prompts.firstIndex(where: { $0.id == saved.id }) { s.prompts[i] = saved } else { s.prompts.append(saved) }
+                }
+            }
+        }
+    }
+
+    private func delete(_ preset: PromptPreset) {
+        engine.update { s in
+            s.prompts.removeAll { $0.id == preset.id }
+            if s.defaultPrompt == preset.id { s.defaultPrompt = nil }
+            s.appPrompts = s.appPrompts.filter { $0.value != preset.id }
+        }
+    }
+
+    private func promptBinding(_ id: String) -> Binding<String> {
+        Binding(get: { engine.settings.appPrompts[id] ?? "" },
+                set: { v in engine.update { $0.appPrompts[id] = v.isEmpty ? nil : v } })
     }
 
     private struct AppRow { let id: String; let name: String; let icon: NSImage? }
@@ -512,7 +700,7 @@ struct WritingPage: View {
     private var apps: [AppRow] {
         var rows: [String: AppRow] = [:]
         for app in running { if let id = app.bundleIdentifier { rows[id] = AppRow(id: id, name: app.localizedName ?? id, icon: app.icon) } }
-        for id in engine.settings.appStyles.keys where rows[id] == nil {
+        for id in Set(engine.settings.appStyles.keys).union(engine.settings.appPrompts.keys) where rows[id] == nil {
             let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
             rows[id] = AppRow(id: id, name: url?.deletingPathExtension().lastPathComponent ?? id,
                               icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) })
@@ -538,7 +726,9 @@ struct WritingPage: View {
 struct SettingsPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var cameras: [Camera.Device] = []
+    @State private var mics: [AudioDevices.Input] = []
     @State private var copied: String?
+    @State private var ollamaModels: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
@@ -551,10 +741,35 @@ struct SettingsPage: View {
                         }.labelsHidden().frame(width: 190)
                     }
                     Divider()
-                    OptionRow(title: "Mode", help: "Hold while you talk, or tap to start and tap again to finish.") {
-                        Picker("", selection: binding(\.shortcutMode)) {
-                            ForEach(ShortcutMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                        }.labelsHidden().frame(width: 190)
+                    OptionRow(title: "Hold or tap", help: "Both always work. Hold the key while you talk and let go to finish, or tap once to start hands-free and tap again to stop.") {
+                        Image(systemName: "hand.tap").foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
+                Card {
+                    OptionRow(title: "Microphone", help: "System default follows whatever macOS uses, such as AirPods when they connect.") {
+                        Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
+                                                      set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
+                            Text("System default").tag("")
+                            ForEach(mics) { Text($0.name).tag($0.uid) }
+                        }.labelsHidden().frame(width: 240)
+                    }
+                    Divider()
+                    OptionRow(title: "Start and stop sounds", help: "A soft click when SilentType starts and stops listening.") {
+                        Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
+                        Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing. Pausing uses the play/pause key, so it works with Spotify, Music, YouTube and more.") {
+                        Picker("", selection: Binding(get: { engine.settings.mediaAction }, set: { v in engine.update { $0.mediaAction = v } })) {
+                            ForEach(MediaAction.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 200)
                     }
                 }
             }
@@ -577,17 +792,39 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. On-device only.")
+                SectionTitle(title: "Cleanup", detail: "Tidies punctuation, removes filler words and applies your vocabulary. Apple Intelligence and Ollama stay on this Mac; OpenAI and Anthropic send text only, with your key.")
                 Card {
                     OptionRow(title: "Cleanup engine", help: engine.settings.cleanup.explanation) {
                         Picker("", selection: binding(\.cleanup)) {
                             ForEach(CleanupEngine.allCases, id: \.self) { Text($0.label).tag($0) }
                         }.labelsHidden().frame(width: 190)
                     }
-                    if engine.settings.cleanup != .appleIntelligence && engine.settings.cleanup != .off {
+                    if engine.settings.cleanup == .ollama {
                         Divider()
-                        OptionRow(title: "Ollama model", help: "Runs in the Ollama app on this Mac.") {
-                            TextField("", text: binding(\.ollamaModel)).textFieldStyle(.roundedBorder).frame(width: 190)
+                        OptionRow(title: "Ollama model", help: ollamaModels.isEmpty ? "Ollama isn't running or has no models. SilentType never downloads one." : "Models you already have in Ollama on this Mac.") {
+                            Picker("", selection: binding(\.ollamaModel)) {
+                                ForEach(Array(Set(ollamaModels + [engine.settings.ollamaModel])).sorted(), id: \.self) { Text($0).tag($0) }
+                            }.labelsHidden().frame(width: 220)
+                        }
+                    }
+                    if engine.settings.cleanup == .openAI {
+                        Divider()
+                        OptionRow(title: "OpenAI API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
+                            KeyField(account: Keychain.openAI, provider: "OpenAI", settings: engine.settings)
+                        }
+                        Divider()
+                        OptionRow(title: "OpenAI model", help: "Default gpt-6-luna, the fastest and cheapest.") {
+                            TextField("", text: binding(\.openAIModel)).textFieldStyle(.roundedBorder).frame(width: 220)
+                        }
+                    }
+                    if engine.settings.cleanup == .anthropic {
+                        Divider()
+                        OptionRow(title: "Anthropic API key", help: "Saved in your Mac's Keychain. Only the recognised text is sent.") {
+                            KeyField(account: Keychain.anthropic, provider: "Anthropic", settings: engine.settings)
+                        }
+                        Divider()
+                        OptionRow(title: "Claude model", help: "Default claude-haiku-5-5, the fastest Claude.") {
+                            TextField("", text: binding(\.anthropicModel)).textFieldStyle(.roundedBorder).frame(width: 220)
                         }
                     }
                 }
@@ -613,6 +850,15 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "General", detail: "How SilentType starts.")
+                Card {
+                    OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
+                        Toggle("", isOn: binding(\.launchAtLogin)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "AI agents", detail: "Let Claude or ChatGPT manage SilentType locally, like adding 200 words at once. They talk to the silenttype tool on this Mac.")
                 Card {
                     OptionRow(title: "Claude Desktop", help: "Paste into Settings → Developer → Edit Config.") { copyButton("cd", AgentSetup.claudeDesktop) }
@@ -625,7 +871,8 @@ struct SettingsPage: View {
                 }
             }
         }
-        .onAppear { cameras = Camera.devices() }
+        .onAppear { cameras = Camera.devices(); mics = AudioDevices.inputs() }
+        .task { ollamaModels = await OllamaCleanup.installedModels(settings: engine.settings) }
     }
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
@@ -657,4 +904,280 @@ enum AgentSetup {
     static var claudeCode: String { "claude mcp add --scope user silenttype -- \"\(cliPath)\" mcp" }
     static var codex: String { "codex mcp add silenttype -- \"\(cliPath)\" mcp" }
     static var terminal: String { "mkdir -p ~/.local/bin && ln -sf \"\(cliPath)\" ~/.local/bin/silenttype" }
+}
+
+/// A secure field that saves an API key straight to the Keychain.
+struct KeyField: View {
+    let account: String
+    var provider = "this service"
+    var settings: SilentKit.Settings? = nil
+    var changed: () -> Void = {}
+    @State private var text = ""
+    @State private var saved = false
+    @State private var testing = false
+    @State private var result: (ok: Bool, text: String)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                SecureField(saved ? "Key saved in Keychain. Paste a new one to replace it." : "Paste your \(provider) API key", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(minWidth: 200, maxWidth: 320)
+                    .onSubmit(save)
+                Button("Save", action: save)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if saved {
+                    if settings != nil {
+                        Button(testing ? "Testing…" : "Test", action: test).disabled(testing)
+                    }
+                    Button("Remove", role: .destructive) {
+                        Keychain.set(nil, for: account)
+                        saved = false; result = nil; changed()
+                    }
+                }
+            }
+            .controlSize(.regular)
+            .fixedSize(horizontal: false, vertical: true)
+            if let result {
+                Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(result.ok ? Theme.green : .orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Stored in your Mac's Keychain. Only the recognised text is sent, never audio or video.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { saved = Keychain.get(account) != nil }
+    }
+
+    private func save() {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        Keychain.set(key, for: account)
+        text = ""
+        saved = true
+        changed()
+        if settings != nil { test() }
+    }
+
+    private func test() {
+        guard let settings else { return }
+        testing = true; result = nil
+        Task {
+            let request = CleanupRequest(source: .speech, candidates: ["um so can you send me the deck by tomorrow"], words: [])
+            do {
+                let service: CleanupService? = account == Keychain.openAI ? OpenAICleanup(settings: settings) : AnthropicCleanup(settings: settings)
+                guard let service else { throw CancellationError() }
+                let reply = try await service.clean(request)
+                result = (true, "Key works. Sample: “\(reply.prefix(60))”")
+            } catch {
+                let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                result = (false, "Didn't work: \(why)")
+            }
+            testing = false
+        }
+    }
+}
+
+
+// MARK: - Home extras
+
+/// Words today, all time, speaking speed and time saved, with a button to transcribe a file.
+struct StatsStrip: View {
+    let stats: UsageStats
+    let transcribe: () -> Void
+
+    var body: some View {
+        Card(padding: 16) {
+            HStack(alignment: .center, spacing: 0) {
+                stat("\(stats.today)", "words today")
+                divider
+                stat(stats.totalWords.formatted(), "words in total")
+                divider
+                stat(stats.wordsPerMinute > 0 ? "\(stats.wordsPerMinute)" : "—", "words a minute")
+                divider
+                stat(stats.minutesSaved > 0 ? "\(stats.minutesSaved) min" : "—", "saved vs typing")
+                Spacer(minLength: 16)
+                Button(action: transcribe) { Label("Transcribe a file…", systemImage: "waveform.badge.plus") }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                    .help("Turn a voice memo or other audio file into text, on this Mac")
+            }
+        }
+    }
+
+    private var divider: some View { Divider().frame(height: 30).padding(.horizontal, 16) }
+
+    private func stat(_ value: String, _ label: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+            Text(label).font(.caption).foregroundStyle(.secondary)
+        }
+        .fixedSize()
+    }
+}
+
+/// A search box that matches the rest of the window.
+struct SearchField: View {
+    @Binding var text: String
+    var prompt = "Search"
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 12))
+            TextField(prompt, text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8).frame(height: 26)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// Pick an audio file and get its text, transcribed on this Mac with your voice model.
+struct FileTranscribeSheet: View {
+    @ObservedObject var engine: DictationEngine
+    @Environment(\.dismiss) private var dismiss
+    @State private var file: URL?
+    @State private var text = ""
+    @State private var working = false
+    @State private var error: String?
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Transcribe a file").font(.system(size: 17, weight: .semibold))
+            Text("Voice memos, recordings and other audio files. Transcribed on this Mac; the file never leaves it.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+
+            if text.isEmpty {
+                VStack(spacing: 10) {
+                    if working {
+                        ProgressView().controlSize(.regular)
+                        Text("Transcribing \(file?.lastPathComponent ?? "")…").foregroundStyle(.secondary)
+                    } else {
+                        Image(systemName: "waveform").font(.system(size: 30)).foregroundStyle(Theme.accent)
+                        Text("Drop an audio file here").font(.system(size: 13, weight: .medium))
+                        Button("Choose file…", action: choose).buttonStyle(.bordered)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 180)
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(targeted ? 0.08 : 0.03)))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [5, 4])).foregroundStyle(Color.primary.opacity(0.2)))
+                .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
+                    _ = providers.first?.loadObject(ofClass: URL.self) { url, _ in
+                        if let url { Task { @MainActor in run(url) } }
+                    }
+                    return true
+                }
+            } else {
+                TextEditor(text: $text).font(.system(size: 13)).frame(minHeight: 200)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.04)))
+            }
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+            }
+            HStack {
+                if !text.isEmpty {
+                    Button("Another file…") { text = ""; choose() }
+                }
+                Spacer()
+                if !text.isEmpty {
+                    Button("Save…", action: save)
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
+                }
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url { run(url) }
+    }
+
+    private func run(_ url: URL) {
+        file = url; error = nil; working = true
+        Task {
+            do {
+                let result = try await engine.transcribe(file: url)
+                text = result.isEmpty ? "" : result
+                if result.isEmpty { error = "No speech found in that file." }
+            } catch {
+                self.error = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+            working = false
+        }
+    }
+
+    private func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ((file?.deletingPathExtension().lastPathComponent) ?? "Transcript") + ".txt"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
+
+/// Add or change a saved AI prompt.
+struct PromptEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var instruction: String
+    private let id: String
+    private let onSave: (PromptPreset) -> Void
+
+    init(preset: PromptPreset, onSave: @escaping (PromptPreset) -> Void) {
+        _name = State(initialValue: preset.name)
+        _instruction = State(initialValue: preset.instruction)
+        id = preset.id
+        self.onSave = onSave
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(name.isEmpty ? "New prompt" : "Edit prompt").font(.title3.weight(.semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Name").font(.callout.weight(.medium))
+                TextField("Make it concise", text: $name).textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Instruction for the AI").font(.callout.weight(.medium))
+                TextEditor(text: $instruction)
+                    .font(.body)
+                    .frame(height: 110)
+                    .padding(6)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                Text("Say what to do with the dictated text, for example \u{201C}Turn it into a short bulleted list.\u{201D}")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    onSave(PromptPreset(id: id, name: name.trimmingCharacters(in: .whitespaces),
+                                        instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+        .frame(width: 440)
+    }
 }

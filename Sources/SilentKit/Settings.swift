@@ -58,22 +58,26 @@ public enum InputMode: String, Codable, CaseIterable, Sendable {
 
 /// Which on-device model tidies the text. Nothing ever leaves this Mac.
 public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
-    case automatic, appleIntelligence, ollama, off
+    case automatic, appleIntelligence, ollama, openAI, anthropic, off
 
     public var label: String {
         switch self {
         case .automatic: return "Automatic"
         case .appleIntelligence: return "Apple Intelligence"
         case .ollama: return "Ollama (local)"
+        case .openAI: return "OpenAI (cloud, your key)"
+        case .anthropic: return "Anthropic (cloud, your key)"
         case .off: return "Off"
         }
     }
 
     public var explanation: String {
         switch self {
-        case .automatic: return "Uses Ollama if it's running on this Mac, otherwise Apple Intelligence."
+        case .automatic: return "Apple Intelligence, on this Mac."
         case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
-        case .ollama: return "A model you run locally with Ollama. Usually the most accurate."
+        case .ollama: return "Any model you have already installed in Ollama on this Mac. SilentType never downloads one."
+        case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
+        case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."
         case .off: return "Types exactly what was recognised, with basic capitals and punctuation."
         }
     }
@@ -89,16 +93,35 @@ public struct Settings: Codable, Equatable, Sendable {
     public var voiceModel = "parakeet-tdt-v3"
     /// AVCaptureDevice unique ID; nil picks the Mac's built-in camera.
     public var cameraID: String?
+    /// Core Audio UID of the chosen microphone; nil follows the system default.
+    public var micUID: String?
+    public var playSounds = true
+    /// Shows your words in the pill while you talk.
+    public var liveDraft = true
     /// Watch your lips during voice dictation and keep small mouth clips to learn from.
     public var learnLips = true
+    /// Also record AirPods head motion next to each mouth clip (off by default).
+    public var airpodsMotion = false
     /// Read the app and the text around your cursor so cleanup fits what you're writing.
     public var screenContext = true
     public var showPreview = true
-    public var cleanup: CleanupEngine = .automatic
+    public var cleanup: CleanupEngine = .appleIntelligence
     public var ollamaModel = "qwen3:4b-instruct"
     public var ollamaURL = "http://127.0.0.1:11434"
+    public var openAIModel = "gpt-6-luna"
+    public var anthropicModel = "claude-haiku-5-5"
     /// Per-app writing style, keyed by bundle identifier. Overrides `OutputRules.defaults`.
     public var appStyles: [String: AppStyle] = [:]
+    /// Saved AI prompts, such as "Make it concise".
+    public var prompts: [PromptPreset] = PromptPreset.builtIn
+    /// Prompt used in every app without its own. nil means none.
+    public var defaultPrompt: String?
+    /// Per-app prompt, keyed by bundle identifier. "none" turns the default off for that app.
+    public var appPrompts: [String: String] = [:]
+    /// Drop um, uh, erm and hmm before cleanup.
+    public var removeFillers = true
+    /// What happens to music and videos while you dictate.
+    public var mediaAction: MediaAction = .pause
     /// Apps SilentType never reads context from (bundle identifiers).
     public var privateApps: [String] = OutputRules.defaultPrivateApps
     public var saveHistory = true
@@ -118,18 +141,36 @@ public struct Settings: Codable, Equatable, Sendable {
         inputMode = v(.inputMode, d.inputMode)
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
+        micUID = try? c.decode(String.self, forKey: .micUID)
+        playSounds = v(.playSounds, d.playSounds)
+        liveDraft = v(.liveDraft, d.liveDraft)
         learnLips = v(.learnLips, d.learnLips)
+        airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
         cleanup = v(.cleanup, d.cleanup)
+        openAIModel = v(.openAIModel, d.openAIModel)
+        anthropicModel = v(.anthropicModel, d.anthropicModel)
         ollamaModel = v(.ollamaModel, d.ollamaModel)
         ollamaURL = v(.ollamaURL, d.ollamaURL)
         appStyles = v(.appStyles, d.appStyles)
         privateApps = v(.privateApps, d.privateApps)
+        prompts = v(.prompts, d.prompts)
+        defaultPrompt = try? c.decode(String.self, forKey: .defaultPrompt)
+        appPrompts = v(.appPrompts, d.appPrompts)
+        removeFillers = v(.removeFillers, d.removeFillers)
+        mediaAction = v(.mediaAction, d.mediaAction)
         saveHistory = v(.saveHistory, d.saveHistory)
         historyDays = v(.historyDays, d.historyDays)
         launchAtLogin = v(.launchAtLogin, d.launchAtLogin)
         finishedWelcome = v(.finishedWelcome, d.finishedWelcome)
+    }
+
+    /// The prompt for an app: its own, else the default. nil when none applies.
+    public func prompt(for bundleID: String?) -> PromptPreset? {
+        let id = bundleID.flatMap { appPrompts[$0] } ?? defaultPrompt
+        guard let id, id != "none" else { return nil }
+        return prompts.first { $0.id == id }
     }
 
     public static func load() -> Settings { Store.load(Settings.self, from: Store.settingsFile) ?? Settings() }
@@ -154,13 +195,23 @@ public struct Settings: Codable, Equatable, Sendable {
         case "shortcutMode": guard let x = pick(ShortcutMode.self) else { return bad(ShortcutMode.self) }; shortcutMode = x
         case "inputMode": guard let x = pick(InputMode.self) else { return bad(InputMode.self) }; inputMode = x
         case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
+        case "mediaAction": guard let x = pick(MediaAction.self) else { return bad(MediaAction.self) }; mediaAction = x
+        case "defaultPrompt":
+            if value.isEmpty || value == "none" { defaultPrompt = nil; break }
+            guard let p = prompts.first(where: { $0.id == value || $0.name.lowercased() == value.lowercased() }) else {
+                return "defaultPrompt must be none or one of \(prompts.map(\.id).joined(separator: ", "))"
+            }
+            defaultPrompt = p.id
         case "voiceModel":
             guard ModelCatalog.voice.contains(where: { $0.id == value }) else {
                 return "voiceModel must be one of \(ModelCatalog.voice.map(\.id).joined(separator: ", "))"
             }
             voiceModel = value
         case "cameraID": cameraID = value.isEmpty || value == "auto" ? nil : value
+        case "micUID": micUID = value.isEmpty || value == "auto" ? nil : value
         case "ollamaModel": ollamaModel = value
+        case "openAIModel": openAIModel = value
+        case "anthropicModel": anthropicModel = value
         case "ollamaURL":
             var copy = self; copy.ollamaURL = value
             guard copy.localOllamaURL != nil else { return "ollamaURL must point at this Mac (127.0.0.1 or localhost)" }
@@ -168,13 +219,17 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "screenContext", "showPreview", "saveHistory", "launchAtLogin":
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
+            case "airpodsMotion": airpodsMotion = b
             case "screenContext": screenContext = b
             case "showPreview": showPreview = b
             case "saveHistory": saveHistory = b
+            case "playSounds": playSounds = b
+            case "liveDraft": liveDraft = b
+            case "removeFillers": removeFillers = b
             default: launchAtLogin = b
             }
         default:
@@ -183,7 +238,8 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID",
-                                      "learnLips", "screenContext", "showPreview", "cleanup", "ollamaModel",
-                                      "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
+    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
+                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
+                                      "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
+                                      "removeFillers", "mediaAction", "defaultPrompt"]
 }

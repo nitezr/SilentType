@@ -36,6 +36,7 @@ struct MenuView: View {
             Divider()
             VStack(spacing: 2) {
                 row("Open SilentType…", "macwindow") { open(.main) }
+                if engine.last != nil { row("Copy last dictation", "doc.on.doc") { engine.copyLast() } }
                 if !Permission.allGranted || !engine.settings.finishedWelcome { row("Finish setup…", "checkmark.shield") { open(.welcome) } }
                 row("Quit SilentType", "power") { NSApp.terminate(nil) }
             }
@@ -49,7 +50,7 @@ struct MenuView: View {
     private var statusLine: String {
         if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
-        return "\(engine.settings.shortcutMode == .hold ? "Hold" : "Tap") \(engine.settings.dictationKey.label) to dictate"
+        return "Hold or tap \(engine.settings.dictationKey.label) to dictate"
     }
 
     private var learningLine: String {
