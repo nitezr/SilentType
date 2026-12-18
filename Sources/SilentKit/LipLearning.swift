@@ -76,6 +76,19 @@ public enum ClipStore {
             .sorted { $0.date < $1.date }
     }
 
+    /// Clips that also have AirPods motion saved next to them.
+    public static var motionCount: Int {
+        ((try? FileManager.default.contentsOfDirectory(atPath: Store.clipsFolder.path)) ?? []).filter { $0.hasSuffix(".motion") }.count
+    }
+
+    public static func hasMotion(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: Store.clipsFolder.appendingPathComponent("\(id).motion").path)
+    }
+
+    public static func hasClip(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: Store.clipsFolder.appendingPathComponent("\(id).json").path)
+    }
+
     public static var count: Int {
         ((try? FileManager.default.contentsOfDirectory(atPath: Store.clipsFolder.path)) ?? []).filter { $0.hasSuffix(".json") }.count
     }

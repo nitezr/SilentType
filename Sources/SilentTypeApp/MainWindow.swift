@@ -14,7 +14,7 @@ struct MainWindow: View {
             case .history: return "History"
             case .models: return "Models"
             case .learning: return "Lip learning"
-            case .airpods: return "AirPods motion"
+            case .airpods: return "Motion learning"
             case .vocabulary: return "Vocabulary"
             case .writing: return "Writing style"
             case .settings: return "Settings"
@@ -34,8 +34,7 @@ struct MainWindow: View {
             }
         }
 
-        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .learning, .settings]
-        static let labs: [Page] = [.airpods]
+        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .learning, .airpods, .settings]
     }
 
     @ObservedObject var engine: DictationEngine
@@ -45,9 +44,6 @@ struct MainWindow: View {
         NavigationSplitView {
             List(selection: $page) {
                 ForEach(Page.main) { p in Label(p.title, systemImage: p.symbol).tag(p) }
-                Section("Labs") {
-                    ForEach(Page.labs) { p in Label(p.title, systemImage: p.symbol).tag(p) }
-                }
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -274,6 +270,12 @@ struct HistoryPage: View {
                     } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(d.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            if let id = d.clipID, ClipStore.hasClip(id) {
+                                Image(systemName: "mouth").font(.caption).foregroundStyle(.secondary).help("Mouth clip saved for lip learning")
+                                if ClipStore.hasMotion(id) {
+                                    Image(systemName: "airpodspro").font(.caption).foregroundStyle(.secondary).help("AirPods motion saved too")
+                                }
+                            }
                             Text(d.app ?? "").font(.caption).foregroundStyle(.secondary)
                             Text(d.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
                         }

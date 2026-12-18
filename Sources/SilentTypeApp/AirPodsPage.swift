@@ -82,13 +82,15 @@ struct AirPodsPage: View {
             HStack(alignment: .top, spacing: 16) {
                 Image(systemName: "airpodspro").font(.system(size: 38)).foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("AirPods motion").font(.title2.bold())
-                    Text("AirPods Pro have motion sensors. When you talk or mouth words, your jaw and face move the earbuds very slightly. SilentType can record that motion next to each mouth clip, so later it can test whether motion plus lips reads you better than lips alone.")
+                    Text("Motion learning").font(.title2.bold())
+                    Text("AirPods Pro have motion sensors. When you talk or mouth words, your jaw moves the earbuds very slightly. Like your lips, that motion is saved with every voice dictation and labelled with what you said, so SilentType can learn to read it.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 StatusPill(text: statusText, on: monitor.streaming)
             }
+
+            MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion)
 
             Card {
                 VStack(alignment: .leading, spacing: 10) {
@@ -195,5 +197,43 @@ struct MotionChart: View {
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
             Text(explain).font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+
+/// How much motion has been saved so far, and what happens with it.
+struct MotionProgress: View {
+    let motion: Int
+    let clips: Int
+    let on: Bool
+    static let goal = 200
+
+    var body: some View {
+        Card {
+            HStack(alignment: .center, spacing: 20) {
+                ZStack {
+                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
+                    Circle()
+                        .trim(from: 0, to: min(1, Double(motion) / Double(Self.goal)))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 0) {
+                        Text("\(motion)").font(.system(size: 26, weight: .bold, design: .rounded))
+                        Text("of \(Self.goal)").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 96, height: 96)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(headline).font(.headline)
+                    Text("At about \(Self.goal) dictations SilentType measures three silent readers: lips only, motion only, and lips plus motion. You can go silent with whichever reads you best. Motion alone may stay weaker than lips; the measured score decides.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var headline: String {
+        if motion == 0 { return on ? "No motion saved yet. Dictate with AirPods Pro in." : "Recording is off." }
+        return "\(motion) of your \(clips) learned dictations have motion saved"
     }
 }
