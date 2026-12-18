@@ -3,84 +3,122 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS-14%2B-111?logo=apple&logoColor=white" alt="macOS 14+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-native-8B5CFF" alt="Apple Silicon">
-  <img src="https://img.shields.io/badge/Swift-5.10-F05138?logo=swift&logoColor=white" alt="Swift">
-  <img src="https://img.shields.io/badge/on--device-Core%20ML-FF6FB5" alt="Core ML">
-  <img src="https://img.shields.io/badge/license-MIT-2EA043" alt="MIT">
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-8B5CFF?style=flat-square">
+  <img alt="Swift" src="https://img.shields.io/badge/Swift-native-FF6FB5?style=flat-square">
+  <img alt="On-device" src="https://img.shields.io/badge/100%25-on--device-1A1440?style=flat-square">
+  <img alt="MCP" src="https://img.shields.io/badge/AI%20agents-MCP%20%2B%20CLI-8B5CFF?style=flat-square">
 </p>
 
-**SilentType** turns silent lip movements into text. Hold a key, mouth your words, release, and the text
-appears at your cursor in any app. It reads your lips through the webcam, so it works without a microphone or any sound.
+**SilentType is dictation that learns to read your lips.** It starts as fast voice dictation: hold a key, talk, let go, and the text appears at your cursor in any app. Every time you dictate, it also learns how your lips move. After about 150–200 dictations it can read you without sound, and you switch the voice off.
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Hold Right Option, mouth your words, release and the text is typed" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="Hold the key, speak or mouth your words, the text is typed for you" width="100%">
 </p>
 
 ## Features
 
-- **Silent input.** Type in meetings, libraries, open offices or late at night without making a sound.
-- **Works everywhere.** Text is inserted at the cursor in any app, from Slack to your code editor.
-- **On-device by default.** Face tracking, lip reading and text cleanup can all run locally on your Mac.
-- **Smart cleanup.** A language model corrects words that look alike on the lips (e.g. "bat" vs "pat") before inserting.
-- **Custom vocabulary.** Add names, products and jargon, plus "heard → type" fixes. Lip look-alikes such as "get hub" are matched to "GitHub" automatically.
-- **Native and lightweight.** A Swift menu-bar app built on Core ML and Apple Vision.
+- **Fast voice dictation from day one.** Parakeet TDT v3 runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
+- **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
+- **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
+- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
+- **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
+- **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
+- **Per-app writing style.** Casual in chat, formal in email, exact in code.
+- **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
+- **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
 
-## Under the hood
+## How it works
 
 ```mermaid
 flowchart LR
-    K([Hold ⌥]):::key --> C[Camera<br/>25 fps]
-    subgraph M [On your Mac]
-        direction LR
-        C --> F[Face landmarks<br/>Apple Vision]
-        F --> L[Mouth crops<br/>96 × 96]
-        L --> R[Lip-reading model<br/>Core ML]
-        R --> G[Top guesses]
-        G --> X{Text cleanup}
-    end
-    X -->|Apple Intelligence| T
-    X -->|Ollama| T
-    X -->|Claude · optional| T
-    T([Typed at your cursor]):::out
-
-    classDef key fill:#8B5CFF,stroke:#8B5CFF,color:#fff
-    classDef out fill:#FF6FB5,stroke:#FF6FB5,color:#fff
+    K["Hold the key"] --> A["Microphone"]
+    K --> C["Camera"]
+    A --> S["Parakeet v3<br/>(speech, on-device)"]
+    C --> M["Mouth clip<br/>(Apple Vision)"]
+    S --> P["Cleanup<br/>Apple Intelligence · Ollama · OpenAI · Anthropic"]
+    X["Screen context + vocabulary"] --> P
+    P --> T["Typed at your cursor"]
+    S -. "label" .-> D["Lip learning<br/>(clips on this Mac)"]
+    M -.-> D
+    D -. "when you're ready" .-> L["Silent mode<br/>(lip reading, Core ML)"]
+    L --> P
 ```
 
-## Text cleanup
+1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
+2. **Learning:** every 25 dictations SilentType tests the lip model on your latest clips and shows the score, for example "reads you 64%".
+3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, and cleanup fixes look-alike words using your vocabulary and screen.
 
-Choose a cleanup engine in **Settings → Text Cleanup**:
-
-| Engine | Runs | Notes |
+| Model | Job | Runs on |
 |---|---|---|
-| Apple Intelligence | On device | macOS 26 or later |
-| Ollama | On device | Default model `qwen3:4b-instruct` (`ollama pull qwen3:4b-instruct`) |
-| Claude (Haiku 5.5) | Cloud | Requires an Anthropic API key; only text is sent |
-| Off | On device | Built-in rules |
+| **Parakeet TDT v3** (default) | Speech to text, 25 languages | Neural Engine |
+| **Parakeet TDT v2** | Speech to text, English | Neural Engine |
+| **Auto-AVSR VSR** | Lip reading | Core ML |
+| **Apple Intelligence** (default) | Cleanup | On device, built into macOS 26 |
+| **Ollama** | Cleanup | On device, any model you already have installed |
+| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, text only |
+| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, text only |
 
-## Requirements
+## Connect an AI agent
 
-- Mac with Apple Silicon
-- macOS 14 or later (Apple Intelligence cleanup needs macOS 26)
-- Camera access and Accessibility permission (to insert text)
+Open **Settings → AI agents** and copy the setup for your assistant, or run:
+
+```bash
+# Claude Code
+claude mcp add --scope user silenttype -- "/Applications/SilentType.app/Contents/Helpers/silenttype" mcp
+# ChatGPT (Codex)
+codex mcp add silenttype -- "/Applications/SilentType.app/Contents/Helpers/silenttype" mcp
+```
+
+Then ask things like *"Add every product name in this document to my SilentType vocabulary."*
+
+The same tool works in Terminal:
+
+```bash
+silenttype words add Kubernetes Figma
+silenttype import team-names.txt      # one per line; "pria -> Priya" adds a fix
+silenttype set cleanup ollama
+silenttype history 10
+```
+
+| MCP tool | What it does |
+|---|---|
+| `list_vocabulary` | Lists your words and fixes |
+| `add_words` / `remove_words` | Bulk-edits your words |
+| `add_fixes` / `remove_fixes` | "When you hear X, type Y" rules |
+| `get_settings` / `update_settings` | Reads and changes any setting |
+| `recent_dictations` | Recent results, to suggest new vocabulary |
 
 ## Build from source
 
-```sh
-cd native/App
-swift test --filter SilentTypeAppCoreTests   # unit tests
-swift build                                  # debug build
-../scripts/build-app.sh                      # app bundle and DMG, see native/App/README.md
+Requirements: macOS 14 or later, Xcode 16 or later, Python 3.12 (only to convert the model).
+
+```bash
+# 1. Convert the lip-reading model to Core ML (one time)
+python3 -m venv .venv && .venv/bin/pip install -r tools/model/requirements.txt
+git clone https://github.com/mpc001/auto_avsr tools/model/auto_avsr
+.venv/bin/python tools/model/export_coreml.py --auto-avsr tools/model/auto_avsr \
+    --checkpoint path/to/vsr_checkpoint.pth --out models
+.venv/bin/python tools/model/verify_coreml.py --auto-avsr tools/model/auto_avsr \
+    --checkpoint path/to/vsr_checkpoint.pth --models models
+
+# 2. Build, test and install
+swift test
+scripts/build-app.sh --install
 ```
 
-Model files are prepared once with `scripts/download-models.sh` and the tools in `native/export/`.
+| Folder | Contents |
+|---|---|
+| `Sources/LipReader` | Mouth tracking, Core ML networks, beam search |
+| `Sources/SilentKit` | Settings, vocabulary, history, cleanup engines |
+| `Sources/SilentTypeApp` | The menu bar app |
+| `Sources/silenttype` | Command-line tool and MCP server |
+| `tools/model` | Model conversion and verification |
 
 ## Roadmap
 
-- Whisper mode (lips plus whispered audio)
-- Personalised lip model trained on your face
-- iPhone keyboard
+- Whisper mode: combine lips with a quiet whisper for higher accuracy
+- Personal tuning: adapt the model to your face in a few minutes
+- More languages, starting with Hindi and Hinglish
 
 ## Inspired by
 
@@ -91,10 +129,8 @@ SilentType remixes ideas from four apps into one built for silent dictation:
 - [FluidVoice](https://github.com/altic-dev/FluidVoice) – on-device voice dictation with AI enhancement
 - [Hex](https://github.com/anomalyco/hex) – fast local dictation, vocabulary and per-app output rules
 
-Thanks to these projects for showing the way.
+SilentType's code is its own. Thanks to these projects for showing the way.
 
 ## License
 
-SilentType is released under the [MIT License](LICENSE). Third-party components are listed in [NOTICE](NOTICE).
-The bundled lip-reading model ([Auto-AVSR](https://github.com/mpc001/auto_avsr)) has its own terms, which
-limit it to non-commercial use; see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+SilentType's code is released under the MIT License (see [LICENSE](LICENSE)). The lip-reading model weights are trained on research datasets and are licensed for non-commercial use; see [MODEL_LICENSE.md](MODEL_LICENSE.md).

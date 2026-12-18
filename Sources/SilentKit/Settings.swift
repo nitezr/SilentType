@@ -1,0 +1,203 @@
+import Foundation
+
+/// The key you press to dictate.
+public enum DictationKey: String, Codable, CaseIterable, Sendable {
+    case rightOption, rightCommand, leftOption, function
+
+    public var label: String {
+        switch self {
+        case .rightOption: return "Right Option ⌥"
+        case .rightCommand: return "Right Command ⌘"
+        case .leftOption: return "Left Option ⌥"
+        case .function: return "Fn / Globe 🌐"
+        }
+    }
+
+    public var short: String {
+        switch self {
+        case .rightOption: return "right ⌥"
+        case .rightCommand: return "right ⌘"
+        case .leftOption: return "left ⌥"
+        case .function: return "fn"
+        }
+    }
+}
+
+/// Hold the key while you talk, or tap once to start and again to stop.
+public enum ShortcutMode: String, Codable, CaseIterable, Sendable {
+    case hold, tap
+
+    public var label: String { self == .hold ? "Hold to talk" : "Tap to start, tap to stop" }
+}
+
+/// How SilentType hears you.
+public enum InputMode: String, Codable, CaseIterable, Sendable {
+    /// Speech recognition types the text. The camera watches your lips so SilentType can learn them.
+    case voice
+    /// Speak quietly or whisper: speech and lips are combined.
+    case hybrid
+    /// No sound at all: your personal lip model types the text.
+    case silent
+
+    public var label: String {
+        switch self {
+        case .voice: return "Voice"
+        case .hybrid: return "Whisper"
+        case .silent: return "Silent"
+        }
+    }
+
+    public var explanation: String {
+        switch self {
+        case .voice: return "Speak normally. SilentType learns your lips in the background every time."
+        case .hybrid: return "Whisper or speak softly. Your voice and lips are read together."
+        case .silent: return "Just move your lips. No sound needed."
+        }
+    }
+}
+
+/// Which on-device model tidies the text. Nothing ever leaves this Mac.
+public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
+    case automatic, appleIntelligence, ollama, openAI, anthropic, off
+
+    public var label: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .appleIntelligence: return "Apple Intelligence"
+        case .ollama: return "Ollama (local)"
+        case .openAI: return "OpenAI (cloud, your key)"
+        case .anthropic: return "Anthropic (cloud, your key)"
+        case .off: return "Off"
+        }
+    }
+
+    public var explanation: String {
+        switch self {
+        case .automatic: return "Apple Intelligence, on this Mac."
+        case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
+        case .ollama: return "Any model you have already installed in Ollama on this Mac. SilentType never downloads one."
+        case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
+        case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."
+        case .off: return "Types exactly what was recognised, with basic capitals and punctuation."
+        }
+    }
+}
+
+/// Everything you can change in SilentType, stored as JSON so the command-line tool and AI agents
+/// can read and change it too.
+public struct Settings: Codable, Equatable, Sendable {
+    public var dictationKey: DictationKey = .rightOption
+    public var shortcutMode: ShortcutMode = .hold
+    public var inputMode: InputMode = .voice
+    /// Speech model id from `ModelCatalog`.
+    public var voiceModel = "parakeet-tdt-v3"
+    /// AVCaptureDevice unique ID; nil picks the Mac's built-in camera.
+    public var cameraID: String?
+    /// Watch your lips during voice dictation and keep small mouth clips to learn from.
+    public var learnLips = true
+    /// Also record AirPods head motion next to each mouth clip (off by default).
+    public var airpodsMotion = false
+    /// Read the app and the text around your cursor so cleanup fits what you're writing.
+    public var screenContext = true
+    public var showPreview = true
+    public var cleanup: CleanupEngine = .appleIntelligence
+    public var ollamaModel = "qwen3:4b-instruct"
+    public var ollamaURL = "http://127.0.0.1:11434"
+    public var openAIModel = "gpt-6-luna"
+    public var anthropicModel = "claude-haiku-5-5"
+    /// Per-app writing style, keyed by bundle identifier. Overrides `OutputRules.defaults`.
+    public var appStyles: [String: AppStyle] = [:]
+    /// Apps SilentType never reads context from (bundle identifiers).
+    public var privateApps: [String] = OutputRules.defaultPrivateApps
+    public var saveHistory = true
+    public var historyDays = 7
+    public var launchAtLogin = true
+    public var finishedWelcome = false
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        // Missing keys keep their defaults, so older files and hand edits never break.
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Settings()
+        func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decode(T.self, forKey: k)) ?? fallback }
+        dictationKey = v(.dictationKey, d.dictationKey)
+        shortcutMode = v(.shortcutMode, d.shortcutMode)
+        inputMode = v(.inputMode, d.inputMode)
+        voiceModel = v(.voiceModel, d.voiceModel)
+        cameraID = try? c.decode(String.self, forKey: .cameraID)
+        learnLips = v(.learnLips, d.learnLips)
+        airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
+        screenContext = v(.screenContext, d.screenContext)
+        showPreview = v(.showPreview, d.showPreview)
+        cleanup = v(.cleanup, d.cleanup)
+        openAIModel = v(.openAIModel, d.openAIModel)
+        anthropicModel = v(.anthropicModel, d.anthropicModel)
+        ollamaModel = v(.ollamaModel, d.ollamaModel)
+        ollamaURL = v(.ollamaURL, d.ollamaURL)
+        appStyles = v(.appStyles, d.appStyles)
+        privateApps = v(.privateApps, d.privateApps)
+        saveHistory = v(.saveHistory, d.saveHistory)
+        historyDays = v(.historyDays, d.historyDays)
+        launchAtLogin = v(.launchAtLogin, d.launchAtLogin)
+        finishedWelcome = v(.finishedWelcome, d.finishedWelcome)
+    }
+
+    public static func load() -> Settings { Store.load(Settings.self, from: Store.settingsFile) ?? Settings() }
+    public func save() throws { try Store.save(self, to: Store.settingsFile) }
+
+    /// The Ollama address, but only if it points at this Mac. SilentType never talks to other machines.
+    public var localOllamaURL: String? {
+        guard let host = URL(string: ollamaURL)?.host?.lowercased() else { return nil }
+        return ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) ? ollamaURL : nil
+    }
+
+    /// Sets one setting from text, for the command line and MCP. Returns a message on bad input.
+    public mutating func set(_ key: String, to value: String) -> String? {
+        func bool() -> Bool? { ["true", "yes", "on", "1"].contains(value.lowercased()) ? true
+            : ["false", "no", "off", "0"].contains(value.lowercased()) ? false : nil }
+        func pick<E: RawRepresentable & CaseIterable>(_: E.Type) -> E? where E.RawValue == String { E(rawValue: value) }
+        func bad<E: RawRepresentable & CaseIterable>(_: E.Type) -> String where E.RawValue == String {
+            "\(key) must be one of \(E.allCases.map(\.rawValue).joined(separator: ", "))"
+        }
+        switch key {
+        case "dictationKey": guard let x = pick(DictationKey.self) else { return bad(DictationKey.self) }; dictationKey = x
+        case "shortcutMode": guard let x = pick(ShortcutMode.self) else { return bad(ShortcutMode.self) }; shortcutMode = x
+        case "inputMode": guard let x = pick(InputMode.self) else { return bad(InputMode.self) }; inputMode = x
+        case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
+        case "voiceModel":
+            guard ModelCatalog.voice.contains(where: { $0.id == value }) else {
+                return "voiceModel must be one of \(ModelCatalog.voice.map(\.id).joined(separator: ", "))"
+            }
+            voiceModel = value
+        case "cameraID": cameraID = value.isEmpty || value == "auto" ? nil : value
+        case "ollamaModel": ollamaModel = value
+        case "openAIModel": openAIModel = value
+        case "anthropicModel": anthropicModel = value
+        case "ollamaURL":
+            var copy = self; copy.ollamaURL = value
+            guard copy.localOllamaURL != nil else { return "ollamaURL must point at this Mac (127.0.0.1 or localhost)" }
+            ollamaURL = value
+        case "historyDays":
+            guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
+            historyDays = n
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin":
+            guard let b = bool() else { return "\(key) must be true or false" }
+            switch key {
+            case "learnLips": learnLips = b
+            case "airpodsMotion": airpodsMotion = b
+            case "screenContext": screenContext = b
+            case "showPreview": showPreview = b
+            case "saveHistory": saveHistory = b
+            default: launchAtLogin = b
+            }
+        default:
+            return "Unknown setting \(key). Known: \(Self.editableKeys.joined(separator: ", "))"
+        }
+        return nil
+    }
+
+    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID",
+                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
+                                      "ollamaURL", "saveHistory", "historyDays", "launchAtLogin"]
+}
