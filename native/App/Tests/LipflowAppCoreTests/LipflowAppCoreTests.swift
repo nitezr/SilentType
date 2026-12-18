@@ -153,6 +153,7 @@ final class CleanupTests: XCTestCase {
         XCTAssertEqual(json["model"] as? String, "qwen3:4b")
         XCTAssertEqual(json["stream"] as? Bool, false)
         XCTAssertEqual(json["think"] as? Bool, false)
+        XCTAssertEqual((json["options"] as? [String: Any])?["num_predict"] as? Int, OllamaAPI.maxTokens)
         let messages = try XCTUnwrap(json["messages"] as? [[String: String]])
         XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
 

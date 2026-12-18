@@ -398,7 +398,11 @@ public enum OllamaAPI {
     public static var chatEndpoint: URL { base.appendingPathComponent("api/chat") }
     public static var tagsEndpoint: URL { base.appendingPathComponent("api/tags") }
     public static var generateEndpoint: URL { base.appendingPathComponent("api/generate") }
-    public static let defaultModel = "qwen3:4b"
+    /// The non-thinking Qwen3 4B. Plain `qwen3:4b` reasons for 1000+ tokens even with
+    /// `think: false` (measured on Ollama 0.40, about 2 minutes on an M-series Air).
+    public static let defaultModel = "qwen3:4b-instruct"
+    /// A cleanup is one sentence; this stops a model that rambles or reasons from holding up the paste.
+    public static let maxTokens = 200
     public static let timeout: Double = 20
 
     public static func body(model: String, system: String, prompt: String) -> Data {
@@ -410,7 +414,7 @@ public enum OllamaAPI {
                 ["role": "system", "content": system],
                 ["role": "user", "content": prompt],
             ],
-            "options": ["temperature": 0],
+            "options": ["temperature": 0, "num_predict": maxTokens],
         ]
         return (try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])) ?? Data()
     }
