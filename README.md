@@ -110,6 +110,17 @@ scripts/build-app.sh --install
 - Personal tuning: adapt the model to your face in a few minutes
 - More languages, starting with Hindi and Hinglish
 
+## Inspired by
+
+SilentType remixes ideas from four apps into one built for silent dictation:
+
+- [Lippy](https://github.com/farajgrow/lippy) – lip reading on the Mac, personal tuning
+- [Lipflow](https://github.com/amywork777/lipflow) – a native Swift + Core ML lip-reading app
+- [FluidVoice](https://github.com/altic-dev/FluidVoice) – on-device voice dictation with AI enhancement
+- [Hex](https://github.com/anomalyco/hex) – fast local dictation, vocabulary and per-app output rules
+
+SilentType's code is its own. Thanks to these projects for showing the way.
+
 ## License
 
 SilentType's code is released under the MIT License (see [LICENSE](LICENSE)). The lip-reading model weights are trained on research datasets and are licensed for non-commercial use; see [MODEL_LICENSE.md](MODEL_LICENSE.md).
