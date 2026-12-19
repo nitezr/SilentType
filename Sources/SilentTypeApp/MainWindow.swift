@@ -250,7 +250,7 @@ struct HomePage: View {
     private var headline: String {
         let n = engine.clipCount
         if let acc = engine.learning.latest?.wordAccuracy, acc > 0 {
-            return "Reads your lips \(Int(acc * 100))%"
+            return "Reads your lips \(LipPercent.text(acc))"
         }
         return n == 0 ? "Start dictating" : "Learning your lips"
     }
@@ -359,7 +359,7 @@ struct ReadinessRing: View {
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
                 if let accuracy, accuracy > 0 {
-                    Text("\(Int(accuracy * 100))%").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text(LipPercent.text(accuracy)).font(.system(size: 26, weight: .bold, design: .rounded))
                     Text("lips").font(.caption).foregroundStyle(.secondary)
                 } else {
                     Text("\(clips)").font(.system(size: 26, weight: .bold, design: .rounded))
@@ -419,7 +419,7 @@ struct LearningPage: View {
                     Text("How well it reads your lips").font(.headline)
                     if let latest = engine.learning.latest {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text("\(Int((latest.wordAccuracy * 100).rounded()))%").font(.system(size: 34, weight: .bold, design: .rounded))
+                            Text(LipPercent.text(latest.wordAccuracy)).font(.system(size: 34, weight: .bold, design: .rounded))
                             Text("of your words read right from lips alone, with no sound and before cleanup. Checked \(latest.date.formatted(.relative(presentation: .named))) on your last \(min(20, latest.clips)) dictations.")
                                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
@@ -502,10 +502,12 @@ struct AccuracyChart: View {
 
     var body: some View {
         let shown = Array(points.suffix(12))
+        // Zoom the scale so low scores are readable: the top is 10, 25, 50 or 100%.
+        let top = [0.10, 0.25, 0.5, 1.0].first { $0 >= (shown.map(\.wordAccuracy).max() ?? 0) * 1.15 } ?? 1.0
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
                 VStack(alignment: .trailing) {
-                    Text("100%"); Spacer(); Text("50%"); Spacer(); Text("0%")
+                    Text("\(Int(top * 100))%"); Spacer(); Text("\(Int(top * 50))%"); Spacer(); Text("0%")
                 }
                 .font(.system(size: 9)).foregroundStyle(.secondary).frame(width: 30)
                 GeometryReader { geo in
@@ -514,11 +516,11 @@ struct AccuracyChart: View {
                         HStack(alignment: .bottom, spacing: 10) {
                             ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
                                 VStack(spacing: 3) {
-                                    Text("\(Int((p.wordAccuracy * 100).rounded()))%")
+                                    Text(LipPercent.text(p.wordAccuracy))
                                         .font(.system(size: 10, weight: .semibold)).monospacedDigit()
                                     RoundedRectangle(cornerRadius: 4)
                                         .fill(p.adapter ? AnyShapeStyle(Theme.accentDiagonal) : AnyShapeStyle(Theme.violet.opacity(0.55)))
-                                        .frame(width: 26, height: max(3, (geo.size.height - 16) * p.wordAccuracy))
+                                        .frame(width: 26, height: max(3, (geo.size.height - 16) * min(1, p.wordAccuracy / top)))
                                 }
                                 .help("\(p.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())) · \(p.clips) dictations · \(p.adapter ? "tuned model" : "general model")")
                             }
@@ -1524,5 +1526,14 @@ struct MicOrderList: View {
             $0.micNames = names.filter { list.contains($0.key) }
             $0.micUID = nil
         }
+    }
+}
+
+
+/// One way to show a lip score everywhere, so Home, the menu and the Lip learning page agree.
+enum LipPercent {
+    static func text(_ accuracy: Double) -> String {
+        let pct = Int((accuracy * 100).rounded())
+        return accuracy > 0 && pct == 0 ? "<1%" : "\(pct)%"
     }
 }

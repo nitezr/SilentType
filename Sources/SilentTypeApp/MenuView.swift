@@ -54,7 +54,7 @@ struct MenuView: View {
     }
 
     private var learningLine: String {
-        if let acc = engine.learning.latest?.wordAccuracy { return "\(engine.clipCount) dictations · reads you \(Int(acc * 100))%" }
+        if let acc = engine.learning.latest?.wordAccuracy { return "\(engine.clipCount) dictations · reads you \(LipPercent.text(acc))" }
         return "\(engine.clipCount) of about \(Learning.typicalClipsNeeded) dictations"
     }
 

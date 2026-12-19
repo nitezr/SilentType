@@ -422,7 +422,7 @@ final class DictationEngine: ObservableObject {
                                         label: RulesCleanup.format(raw[0], style: .verbatim), silent: false)?.id
                 if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
-                if clipCount % 25 == 0 { checkLipReadiness() }
+                if clipCount % 10 == 0 { checkLipReadiness() }
             }
             var record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
                                              app: snapshot?.appName, clipID: clipID)

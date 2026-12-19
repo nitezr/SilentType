@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import LipReader
 import SilentKit
 import SwiftUI
 
@@ -8,6 +9,10 @@ enum SilentTypeMain {
     static func main() {
         if let dir = ProcessInfo.processInfo.environment["SILENTTYPE_RENDER_PILLS"] {
             MainActor.assumeIsolated { PillSnapshots.render(to: URL(fileURLWithPath: dir)) }
+            return
+        }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_EVAL"] != nil {
+            MainActor.assumeIsolated { LipEval.run() }
             return
         }
         let app = NSApplication.shared
@@ -188,5 +193,24 @@ enum PillSnapshots {
         return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+
+/// Development aid: scores every saved clip with the lip model and prints one line per clip
+/// (`SILENTTYPE_LIP_EVAL=1`), so we can see which recordings the model reads well.
+@MainActor
+enum LipEval {
+    static func run() {
+        guard let folder = DictationEngine.lipModelFolder(),
+              let network = try? CoreMLLipNetwork(folder: folder) else { print("no lip model"); return }
+        let reader = LipReader(network: network, tokens: network.tokens)
+        for clip in ClipStore.all() {
+            guard let frames = ClipStore.frames(clip),
+                  let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                  let best = (try? reader.read(input))?.first?.text else { continue }
+            let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
+            print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))
+        }
     }
 }
