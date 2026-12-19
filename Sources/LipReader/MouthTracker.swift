@@ -141,13 +141,15 @@ public struct ClipBuilder: Sendable {
             let src = i * full * full, dst = i * side * side
             for y in 0..<side {
                 let row = src + (y + offset) * full + offset
-                for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + x]) / 255 - mean) / std }
+                for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + side - 1 - x]) / 255 - mean) / std }
             }
         }
         return MouthClip(pixels: pixels, frameCount: count)
     }
 
     /// Resamples to 25 fps by nearest frame, centre-crops 88×88 and normalises.
+    /// Both builders also flip left-right: the Mac's camera gives a mirror image, and the model
+    /// was trained on unmirrored video (reading your saved clips: 31% mirrored, 35% unmirrored).
     public func build() -> MouthClip? {
         guard let first = crops.first, crops.count >= 2 else { return nil }
         let count = Int((duration * MouthClip.framesPerSecond).rounded()) + 1
@@ -162,7 +164,7 @@ public struct ClipBuilder: Sendable {
             for y in 0..<side {
                 let row = (y + offset) * full + offset
                 for x in 0..<side {
-                    pixels[base + y * side + x] = (Float(src[row + x]) / 255 - Self.mean) / Self.std
+                    pixels[base + y * side + x] = (Float(src[row + side - 1 - x]) / 255 - Self.mean) / Self.std
                 }
             }
         }

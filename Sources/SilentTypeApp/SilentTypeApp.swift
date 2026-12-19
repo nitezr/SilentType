@@ -206,8 +206,8 @@ enum LipEval {
               let network = try? CoreMLLipNetwork(folder: folder) else { print("no lip model"); return }
         let reader = LipReader(network: network, tokens: network.tokens)
         for clip in ClipStore.all() {
-            guard let frames = ClipStore.frames(clip),
-                  let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+            guard let frames = ClipStore.frames(clip) else { continue }
+            guard let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
                   let best = (try? reader.read(input))?.first?.text else { continue }
             let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
             print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))

@@ -19,7 +19,11 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     /// `folder` holds LipEncoder and LipDecoder (.mlmodelc, or .mlpackage to compile) and vocab.txt.
     public init(folder: URL) throws {
         let config = MLModelConfiguration()
-        config.computeUnits = .all
+        // CPU only. The models are stored in 16-bit floats, and on the GPU and Neural Engine the
+        // encoder's activations overflow on real mouth video: it then returns noise and the reader
+        // falls back to stock phrases ("I don't know"). On the CPU it matches the original model,
+        // and a 2-second clip still takes about 60 ms.
+        config.computeUnits = .cpuOnly
         encoder = try MLModel(contentsOf: try Self.compiled("LipEncoder", in: folder), configuration: config)
         decoder = try MLModel(contentsOf: try Self.compiled("LipDecoder", in: folder), configuration: config)
         let vocab = folder.appendingPathComponent("vocab.txt")

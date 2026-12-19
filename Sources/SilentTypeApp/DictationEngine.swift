@@ -205,6 +205,18 @@ final class DictationEngine: ObservableObject {
         lipModelReady = false
     }
 
+    /// Checks made before 19 Dec 2026 ran the lip model on the GPU, where it returned noise, so
+    /// their scores (1–8%) were wrong. Drop them once and measure again.
+    private func redoBrokenChecks() {
+        let fixed = Date(timeIntervalSince1970: 1_797_681_600) // 19 Dec 2026 12:00 UTC
+        var state = Learning.load()
+        guard state.history.contains(where: { $0.date < fixed }) else { return }
+        state.history.removeAll { $0.date < fixed }
+        Learning.save(state)
+        learning = state
+        checkLipReadiness()
+    }
+
     private func loadLipModel() {
         guard let folder = Self.lipModelFolder() else { return }
         Task.detached(priority: .utility) {
@@ -213,6 +225,7 @@ final class DictationEngine: ObservableObject {
             await MainActor.run {
                 self.reader = reader
                 self.lipModelReady = true
+                self.redoBrokenChecks()
             }
         }
     }
