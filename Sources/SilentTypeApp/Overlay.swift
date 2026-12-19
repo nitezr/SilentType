@@ -95,7 +95,8 @@ struct OverlayView: View {
         switch engine.phase {
         case .listening:
             if engine.settings.inputMode == .silent { return "Mouth your words…" }
-            return engine.draft.isEmpty ? nil : engine.draft
+            if !engine.draft.isEmpty { return engine.draft }
+            return engine.handsFree ? "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" : nil
         case .transcribing: return nil
         case .polishing: return nil
         case .typed(let text): return engine.cleanupNote ?? text

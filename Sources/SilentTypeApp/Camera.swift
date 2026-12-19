@@ -69,8 +69,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
         try queue.sync {
             if configuredID != .some(deviceID) || session.inputs.isEmpty { try configure(deviceID: deviceID) }
             tracker.reset()
-            if !session.isRunning { session.startRunning() }
         }
+        // Starting the session can take most of a second; don't hold up the key or the mic for it.
+        queue.async { [session] in if !session.isRunning { session.startRunning() } }
     }
 
     func stop() {

@@ -6,7 +6,9 @@ import SilentKit
 /// cancels quietly too. Needs Input Monitoring permission.
 final class Hotkey {
     var onPress: (() -> Void)?
-    var onRelease: (() -> Void)?
+    /// Called with how long the key was held, measured from the key events themselves, so a
+    /// busy main thread (camera warming up) can't turn a quick tap into a hold.
+    var onRelease: ((TimeInterval) -> Void)?
     var onCancel: (() -> Void)?
     /// Esc, at any time (used to cancel a tap-to-talk dictation).
     var onEscape: (() -> Void)?
@@ -26,6 +28,12 @@ final class Hotkey {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var held = false
+    private var pressedStamp: CGEventTimestamp = 0
+
+    private func holdDuration(until event: CGEvent) -> TimeInterval {
+        let ns = event.timestamp &- pressedStamp
+        return pressedStamp == 0 || event.timestamp < pressedStamp ? 0 : Double(ns) / 1_000_000_000
+    }
 
     @discardableResult
     func start() -> Bool {
@@ -70,10 +78,12 @@ final class Hotkey {
             let down = event.flags.contains(flag)
             if down && !held {
                 held = true
+                pressedStamp = event.timestamp
                 DispatchQueue.main.async { self.onPress?() }
             } else if !down && held {
                 held = false
-                DispatchQueue.main.async { self.onRelease?() }
+                let duration = holdDuration(until: event)
+                DispatchQueue.main.async { self.onRelease?(duration) }
             }
         case .keyDown:
             guard !suspended else { return }
@@ -84,6 +94,7 @@ final class Hotkey {
             if let keyCode, code == keyCode, Self.flag(for: code) == nil {
                 if !repeated && !held {
                     held = true
+                    pressedStamp = event.timestamp
                     DispatchQueue.main.async { self.onPress?() }
                 }
                 return
@@ -104,7 +115,8 @@ final class Hotkey {
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             guard code == keyCode, Self.flag(for: code) == nil else { return }
             held = false
-            DispatchQueue.main.async { self.onRelease?() }
+            let duration = holdDuration(until: event)
+            DispatchQueue.main.async { self.onRelease?(duration) }
         default:
             break
         }

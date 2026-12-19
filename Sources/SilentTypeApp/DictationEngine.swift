@@ -56,11 +56,11 @@ final class DictationEngine: ObservableObject {
     private var reader: LipReader?
     private var clip = ClipBuilder()
     private var recording = false
-    private var handsFree = false
+    /// True after a quick tap: keep listening until the key is tapped again.
+    @Published private(set) var handsFree = false
     /// This dictation was started with the no-cleanup shortcut.
     private var rawSession = false
-    private var pressedAt = Date()
-    static let tapThreshold: TimeInterval = 0.35
+    static let tapThreshold: TimeInterval = 0.4
     /// Shown wherever the app explains the shortcut.
     static func shortcutHint(_ key: String) -> String { "Hold \(key) while you talk, or tap it to start and tap again to stop." }
     private var startedAt = Date()
@@ -72,7 +72,7 @@ final class DictationEngine: ObservableObject {
     init() {
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
         hotkey.onPress = { [weak self] in self?.keyDown() }
-        hotkey.onRelease = { [weak self] in self?.keyUp() }
+        hotkey.onRelease = { [weak self] held in self?.keyUp(heldFor: held) }
         hotkey.onCancel = { [weak self] in self?.heldCancel() }
         hotkey.onEscape = { [weak self] in self?.cancel() }
         hotkey.onRepaste = { [weak self] in self?.repaste() }
@@ -225,7 +225,6 @@ final class DictationEngine: ObservableObject {
             finish()
             return
         }
-        pressedAt = Date()
         rawSession = false
         begin()
     }
@@ -241,9 +240,9 @@ final class DictationEngine: ObservableObject {
         if recording { handsFree = true } else { rawSession = false }
     }
 
-    private func keyUp() {
+    private func keyUp(heldFor held: TimeInterval) {
         guard recording, !handsFree else { return }
-        if Date().timeIntervalSince(pressedAt) < Self.tapThreshold {
+        if held < Self.tapThreshold {
             handsFree = true      // a quick tap: keep listening until the next tap
         } else {
             finish()
