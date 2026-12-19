@@ -34,7 +34,9 @@ struct ModelsPage: View {
             switch section {
             case .voice: scoreTable(ModelCatalog.voice.filter(\.available), footer: true)
             case .lips: scoreTable(ModelCatalog.lips, footer: false)
-            case .cleanup: cleanupTable
+            case .cleanup:
+                cleanupTable
+                cleanupOptions.padding(.top, Space.m)
             }
         }
         .onAppear(perform: refreshKeys)
@@ -176,6 +178,27 @@ struct ModelsPage: View {
     }
 
     // MARK: AI cleanup
+
+    /// How cleanup behaves, whichever AI is picked above.
+    private var cleanupOptions: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            SectionTitle(title: "Options", detail: "Apply to whichever AI you pick.")
+            Card(rows: true) {
+                OptionRow(title: "Time limit", help: "If cleanup takes longer, SilentType types your words without it.") {
+                    Picker("", selection: Binding(get: { engine.settings.cleanupDeadline },
+                                                  set: { v in engine.update { $0.cleanupDeadline = v } })) {
+                        Text("2 seconds").tag(2.0); Text("4 seconds").tag(4.0); Text("8 seconds").tag(8.0)
+                    }.labelsHidden().frame(width: 130)
+                }
+                Divider()
+                OptionRow(title: "Skip short dictations", help: "Under four words are typed straight away, with no AI.") {
+                    Toggle("", isOn: Binding(get: { engine.settings.skipShortCleanup },
+                                             set: { v in engine.update { $0.skipShortCleanup = v } }))
+                        .labelsHidden().toggleStyle(.switch)
+                }
+            }
+        }
+    }
 
     private var cleanupTable: some View {
         let rows = ModelCatalog.cleanup.filter { ($0.runsOn == "Cloud") == (source == .keys) }

@@ -732,27 +732,6 @@ struct SettingsPage: View {
                     }
                 }
             }
-
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Cleanup", detail: "Tidies punctuation and filler words. Choose the AI, add keys and test them in Models.")
-                Card(rows: true) {
-                    OptionRow(title: cleanupSummary, help: engine.settings.cleanup.explanation) {
-                        Button("Change…") { go(.models) }.buttonStyle(QuietButtonStyle())
-                    }
-                    Divider()
-                    OptionRow(title: "Time limit", help: "If cleanup takes longer, SilentType types your words without it.") {
-                        Picker("", selection: binding(\.cleanupDeadline)) {
-                            Text("2 seconds").tag(2.0); Text("4 seconds").tag(4.0); Text("8 seconds").tag(8.0)
-                        }.labelsHidden().frame(width: 130)
-                    }
-                    Divider()
-                    OptionRow(title: "Skip short dictations", help: "Under four words are typed straight away, with no AI.") {
-                        Toggle("", isOn: binding(\.skipShortCleanup)).labelsHidden().toggleStyle(.switch)
-                    }
-                }
-            }
-
         }
     }
 
@@ -919,16 +898,6 @@ struct SettingsPage: View {
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
         Binding(get: { engine.settings[keyPath: path] }, set: { v in engine.update { $0[keyPath: path] = v } })
-    }
-
-    private var cleanupSummary: String {
-        let s = engine.settings
-        switch s.cleanup {
-        case .ollama: return "Ollama · \(s.ollamaModel)"
-        case .openAI: return "OpenAI · \(s.openAIModel)"
-        case .anthropic: return "Anthropic · \(s.anthropicModel)"
-        default: return s.cleanup.label
-        }
     }
 
     private func copyButton(_ id: String, _ text: String) -> some View {
