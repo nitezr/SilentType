@@ -72,7 +72,7 @@ struct MainWindow: View {
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
-                    if page != .home { PageHeader(title: page.title, subtitle: page.subtitle) }
+                    PageHeader(title: page.title, subtitle: page.subtitle)
                     switch page {
                     case .home: HomePage(engine: engine, go: { page = $0 })
                     case .history: HistoryPage(engine: engine)
@@ -170,16 +170,6 @@ struct HomePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             PasteBlockedBanner()
-            HStack(alignment: .center, spacing: 20) {
-                ReadinessRing(clips: engine.clipCount, accuracy: nil)
-                    .frame(width: 120, height: 120)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(headline).font(.system(size: 22, weight: .bold))
-                    Text(subline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Button("See lip learning") { go(.learning) }.buttonStyle(QuietButtonStyle())
-                }
-            }
-
             StatsStrip(stats: engine.stats, transcribe: { showFile = true })
 
             VStack(alignment: .leading, spacing: 8) {
@@ -245,20 +235,6 @@ struct HomePage: View {
         if let p = engine.settings.pasteLastShortcut { parts.append("\(p.label) pastes the last dictation again") }
         parts.append("Esc cancels")
         return parts.joined(separator: " · ")
-    }
-
-    private var headline: String {
-        let n = engine.clipCount
-        if let acc = engine.learning.latest?.wordAccuracy, acc > 0 {
-            return "Reads your lips \(Int(acc * 100))%"
-        }
-        return n == 0 ? "Start dictating" : "Learning your lips"
-    }
-
-    private var subline: String {
-        let n = engine.clipCount
-        if n == 0 { return "Speak as usual. Every dictation also teaches SilentType how your lips move. Most people need \(Learning.typicalClipsNeeded)–200 dictations before going silent." }
-        return "\(n) dictations learned so far. Keep dictating by voice; you decide when to switch to silent."
     }
 
     private func saveFix() {
