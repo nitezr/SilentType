@@ -28,11 +28,49 @@ enum AudioDevices {
 
     static func device(uid: String) -> AudioDeviceID? { inputs().first { $0.uid == uid }?.id }
 
-    /// Points the engine's input at a chosen microphone. Nil keeps the system default.
+    /// Points the engine's input at a microphone. With Automatic (nil), it follows macOS, except
+    /// that it skips a Bluetooth headset's mic in favour of the Mac's own: opening a headset mic
+    /// switches AirPods and other headphones into low-quality call mode, so music sounds thin
+    /// and distorted until they switch back.
     static func use(_ uid: String?, on engine: AVAudioEngine) {
-        guard let uid, var id = device(uid: uid), let unit = engine.inputNode.audioUnit else { return }
+        guard let unit = engine.inputNode.audioUnit else { return }
+        var chosen: AudioDeviceID?
+        if let uid { chosen = device(uid: uid) } else { chosen = avoidingHeadset() }
+        guard var id = chosen ?? defaultInput() else { return }
         AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
                              &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+    }
+
+    /// The Mac's built-in mic when macOS's default input is a Bluetooth headset, else nil.
+    static func avoidingHeadset() -> AudioDeviceID? {
+        guard let current = defaultInput(), isBluetooth(current) else { return nil }
+        return inputs().first { transport($0.id) == kAudioDeviceTransportTypeBuiltIn }?.id
+    }
+
+    /// True when Automatic would pass over the default (Bluetooth) mic right now.
+    static var skippingHeadsetMic: Bool { avoidingHeadset() != nil }
+
+    static func defaultInput() -> AudioDeviceID? {
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr, id != 0 else { return nil }
+        return id
+    }
+
+    static func isBluetooth(_ id: AudioDeviceID) -> Bool {
+        let t = transport(id)
+        return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    private static func transport(_ id: AudioDeviceID) -> UInt32 {
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr else { return 0 }
+        return value
     }
 
     private static func inputChannels(_ id: AudioDeviceID) -> Int {

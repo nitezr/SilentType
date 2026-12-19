@@ -57,6 +57,8 @@ final class AudioRecorder: @unchecked Sendable {
     func stop() -> [Float] {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
+        // Let go of the microphone completely, so headphones return to full-quality audio.
+        engine.reset()
         lock.lock(); defer { lock.unlock() }
         level = 0
         return samples
