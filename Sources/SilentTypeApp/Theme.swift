@@ -246,3 +246,14 @@ enum MenuBarIcon {
         return image
     }
 }
+
+/// Hides the window title in the toolbar (each page draws its own). macOS 15 and later.
+struct HideWindowTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content
+        }
+    }
+}

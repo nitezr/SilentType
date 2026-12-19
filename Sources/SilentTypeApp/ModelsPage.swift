@@ -26,8 +26,8 @@ struct ModelsPage: View {
                 Text(subtitle).font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if section == .cleanup {
-                    sourceTab("On this Mac", .local)
-                    sourceTab("Your API keys", .keys)
+                    PageTabs(items: [("On this Mac", Source.local), ("Your API keys", .keys)], selection: $source)
+                        .fixedSize()
                 }
             }
 
@@ -61,21 +61,6 @@ struct ModelsPage: View {
             ? "Optional. Pick the AI that tidies your text. These run on this Mac."
             : "Optional. Your own key; only the text is sent, never audio or video."
         }
-    }
-
-    // MARK: Tabs
-
-    private func sourceTab(_ title: String, _ value: Source) -> some View {
-        Button { source = value } label: {
-            VStack(spacing: 5) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(source == value ? Color.primary : Color.secondary)
-                Capsule().fill(source == value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear)).frame(height: 2)
-            }
-            .fixedSize()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: Dictation and lip reading
@@ -474,9 +459,9 @@ private struct ModelTable<Header: View, Rows: View, Footer: View>: View {
                 footer.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 11)
             }
         }
-        .background(Color.primary.opacity(0.035))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.09)))
+        .background(Theme.cardFill)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 }
 

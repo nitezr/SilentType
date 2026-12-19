@@ -92,6 +92,7 @@ struct MainWindow: View {
             }
             // Each page draws its own title, so the toolbar above it stays empty and seamless.
             .toolbarBackground(.hidden, for: .windowToolbar)
+            .modifier(HideWindowTitle())
         }
         .tint(Theme.violet)
         .frame(minWidth: 860, minHeight: 600)
@@ -724,7 +725,7 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: Space.xl) {
             PasteBlockedBanner()
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "General", detail: "How SilentType starts.")
+                SectionTitle(title: "Startup", detail: "How SilentType starts.")
                 Card(rows: true) {
                     OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
                         Toggle("", isOn: binding(\.launchAtLogin)).labelsHidden().toggleStyle(.switch)
@@ -1462,7 +1463,8 @@ struct DictationCompare: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 
     private func chip(_ text: String, _ symbol: String) -> some View {
