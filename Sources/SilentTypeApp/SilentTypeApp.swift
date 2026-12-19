@@ -100,6 +100,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             toolbar.displayMode = .iconOnly
             window.toolbar = toolbar
             window.toolbarStyle = .unified
+            // Each page draws its own title, so the bar above it stays empty and seamless.
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
             window.contentMinSize = NSSize(width: 860, height: 600)
             let small = UserDefaults.standard.bool(forKey: "debugMinSize")
             window.setContentSize(small ? NSSize(width: 860, height: 600) : NSSize(width: 900, height: 660))

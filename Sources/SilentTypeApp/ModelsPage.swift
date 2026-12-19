@@ -19,21 +19,17 @@ struct ModelsPage: View {
     @StateObject private var downloads = VoiceDownloads()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .bottom, spacing: 26) {
-                sectionTab("Dictation", .voice)
-                sectionTab("Lip reading", .lips)
-                sectionTab("AI cleanup", .cleanup)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(subtitle).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: Space.m) {
+            PageTabs(items: [("Dictation", Section.voice), ("Lip reading", .lips), ("AI cleanup", .cleanup)], selection: $section)
+                .padding(.top, -Space.s)
+            HStack(alignment: .firstTextBaseline, spacing: Space.l) {
+                Text(subtitle).font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if section == .cleanup {
                     sourceTab("On this Mac", .local)
                     sourceTab("Your API keys", .keys)
                 }
             }
-            Divider().padding(.top, -6)
 
             switch section {
             case .voice: scoreTable(ModelCatalog.voice.filter(\.available), footer: true)
@@ -68,19 +64,6 @@ struct ModelsPage: View {
     }
 
     // MARK: Tabs
-
-    private func sectionTab(_ title: String, _ value: Section) -> some View {
-        Button { section = value } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(section == value ? Color.primary : Color.secondary)
-                Capsule().fill(section == value ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.clear)).frame(height: 3)
-            }
-            .fixedSize()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
 
     private func sourceTab(_ title: String, _ value: Source) -> some View {
         Button { source = value } label: {

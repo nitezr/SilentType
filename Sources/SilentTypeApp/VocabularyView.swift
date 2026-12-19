@@ -31,12 +31,12 @@ struct VocabularyView: View {
                 Text(tab == .words
                      ? "Names, products and jargon. SilentType prefers these spellings and catches lip look-alikes (“get hub” → GitHub)."
                      : "When SilentType keeps typing the wrong thing, add a fix: what it typed → what you meant. Best for short names.")
+                    .font(Typo.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
-                Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 180)
+                PageTabs(items: Tab.allCases.map { ($0.rawValue, $0) }, selection: $tab)
                 Spacer(minLength: 16)
                 SearchField(text: $filter).frame(width: 180)
                 Menu {
