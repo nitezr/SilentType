@@ -46,7 +46,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         let forceWelcome = UserDefaults.standard.bool(forKey: "debugWelcome")
-        if forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) } else { show(.main) }
+        // debugMain opens the main window regardless of permissions (for design screenshots).
+        let forceMain = UserDefaults.standard.bool(forKey: "debugMain")
+        if !forceMain && (forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted) { show(.welcome) } else { show(.main) }
     }
 
     private func setUpStatusItem() {
