@@ -37,12 +37,12 @@ struct MainWindow: View {
         /// One line under the page title saying what the page is for.
         var subtitle: String? {
             switch self {
-            case .history: return "Everything you dictated, newest first. Only on this Mac."
+            case .history: return nil
             case .models: return nil
             case .writing: return "How SilentType formats and tidies what you say."
             case .vocabulary: return nil
-            case .learning: return "SilentType learns your lips from every dictation, so you can go silent later."
-            case .airpods: return "Head and jaw motion from AirPods, a second signal for silent dictation."
+            case .learning: return nil
+            case .airpods: return nil
             case .settings: return nil
             case .home: return nil
             }
@@ -90,7 +90,8 @@ struct MainWindow: View {
                 .frame(maxWidth: 760, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .navigationTitle(page.title)
+            // Each page draws its own title, so the toolbar above it stays empty and seamless.
+            .toolbarBackground(.hidden, for: .windowToolbar)
         }
         .tint(Theme.violet)
         .frame(minWidth: 860, minHeight: 600)
@@ -276,7 +277,9 @@ struct HistoryPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click one to see what you said next to what was typed." : "Kept on this Mac for \(engine.settings.historyDays) days. Click one to see what you said next to what was typed.")
+                Text(engine.settings.historyDays == 0 ? "Kept on this Mac. Click one to see what you said next to what was typed." : "Kept on this Mac for \(engine.settings.historyDays) days. Click one to see what you said next to what was typed.")
+                    .font(Typo.body).foregroundStyle(.secondary)
+                    .padding(.top, -Space.m)
                 HStack(spacing: 10) {
                     SearchField(text: $search).frame(maxWidth: 260)
                     Spacer()
