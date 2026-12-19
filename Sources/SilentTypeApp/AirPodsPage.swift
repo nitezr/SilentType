@@ -78,17 +78,14 @@ struct AirPodsPage: View {
     @StateObject private var monitor = MotionMonitor()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack(alignment: .top, spacing: 16) {
-                Image(systemName: "airpodspro").font(.system(size: 38)).foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Motion learning").font(.title2.bold())
-                    Text("AirPods Pro have motion sensors. When you talk or mouth words, your jaw moves the earbuds very slightly. Like your lips, that motion is saved with every voice dictation and labelled with what you said, so SilentType can learn to read it.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+        VStack(alignment: .leading, spacing: Space.xl) {
+            HStack(alignment: .top, spacing: Space.l) {
+                Text("AirPods Pro have motion sensors. When you talk or mouth words, your jaw moves the earbuds very slightly. Like your lips, that motion is saved with every voice dictation and labelled with what you said, so SilentType can learn to read it.")
+                    .font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: Space.m)
                 StatusPill(text: statusText, on: monitor.streaming)
             }
+            .padding(.top, -(Space.xl - Space.xs))
 
             MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion)
 

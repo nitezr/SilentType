@@ -42,34 +42,122 @@ struct BrandMark: View {
     var body: some View { AppIconView(size: size) }
 }
 
-/// A rounded panel used for every group of settings.
+/// Spacing on a 4 pt grid. Use these instead of hand-typed numbers.
+enum Space {
+    static let xxs: CGFloat = 2    // a title to its description
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8      // a section heading to its card
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16     // row inset inside a card
+    static let xl: CGFloat = 24    // between sections
+    static let xxl: CGFloat = 32   // page edge
+}
+
+/// The type scale. Every screen uses these six styles.
+enum Typo {
+    static let pageTitle = Font.system(size: 22, weight: .bold)
+    static let sectionTitle = Font.system(size: 13, weight: .semibold)
+    static let rowTitle = Font.system(size: 13, weight: .medium)
+    static let body = Font.system(size: 13)
+    static let help = Font.system(size: 12)
+    static let caption = Font.system(size: 11)
+}
+
+extension Theme {
+    /// Card surface: white on the light window, a lifted grey on the dark one.
+    static let cardFill = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.055)
+            : NSColor(white: 1, alpha: 0.92)
+    })
+    static let cardStroke = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.08)
+            : NSColor(white: 0, alpha: 0.07)
+    })
+}
+
+/// The title at the top of a page, with an optional line under it and actions on the right.
+struct PageHeader<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(title).font(Typo.pageTitle)
+                if let subtitle {
+                    Text(subtitle).font(Typo.body).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Space.m)
+            trailing
+        }
+    }
+}
+
+extension PageHeader where Trailing == EmptyView {
+    init(title: String, subtitle: String? = nil) {
+        self.init(title: title, subtitle: subtitle) { EmptyView() }
+    }
+}
+
+/// Text tabs under a page title, e.g. General · Shortcuts · Audio. Quieter than a segmented control.
+struct PageTabs<Value: Hashable>: View {
+    let items: [(String, Value)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            ForEach(items, id: \.1) { item in
+                let on = item.1 == selection
+                Button { selection = item.1 } label: {
+                    Text(item.0)
+                        .font(.system(size: 13, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Color.primary : Color.secondary)
+                        .padding(.horizontal, Space.m)
+                        .frame(height: 28)
+                        .background(on ? Color.primary.opacity(0.08) : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// A rounded panel. `rows: true` is for a stack of OptionRows split by Dividers: the rows bring
+/// their own vertical padding, so the card adds only a little.
 struct Card<Content: View>: View {
-    var padding: CGFloat = 16
+    var padding: CGFloat = Space.l
+    var rows: Bool = false
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
-            .padding(padding)
+            .padding(.horizontal, padding)
+            .padding(.vertical, rows ? Space.xs : padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+            .background(Theme.cardFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 }
 
-/// Section title above a card: a small gradient label and one line saying what the section is for.
+/// Section heading above a card: a plain title and one quiet line saying what the section is for.
 struct SectionTitle: View {
     let title: String
-    let detail: String
+    var detail: String = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .kerning(1.1)
-                .foregroundStyle(Theme.accent)
-            Text(detail).font(.callout).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(title).font(Typo.sectionTitle)
+            if !detail.isEmpty {
+                Text(detail).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .padding(.leading, 4)
+        .padding(.horizontal, Space.xs)
     }
 }
 
@@ -80,15 +168,18 @@ struct OptionRow<Control: View>: View {
     @ViewBuilder var control: Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(help).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .center, spacing: Space.l) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(title).font(Typo.rowTitle)
+                if !help.isEmpty {
+                    Text(help).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: 12)
-            control
+            .frame(maxWidth: .infinity, alignment: .leading)
+            control.controlSize(.small)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, Space.m)
+        .frame(minHeight: 44)
     }
 }
 
@@ -153,5 +244,16 @@ enum MenuBarIcon {
         }
         image.isTemplate = true
         return image
+    }
+}
+
+/// Hides the window title in the toolbar (each page draws its own). macOS 15 and later.
+struct HideWindowTitle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbar(removing: .title)
+        } else {
+            content
+        }
     }
 }

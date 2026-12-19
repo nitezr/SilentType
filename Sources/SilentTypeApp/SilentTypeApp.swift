@@ -45,8 +45,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if !self.engine.hotkeyRunning && Permission.inputMonitoring.isGranted { self.engine.activate() }
             }
         }
+        // debugAppearance (light/dark) forces an appearance, for design screenshots.
+        if let look = UserDefaults.standard.string(forKey: "debugAppearance") {
+            NSApp.appearance = NSAppearance(named: look == "dark" ? .darkAqua : .aqua)
+        }
         let forceWelcome = UserDefaults.standard.bool(forKey: "debugWelcome")
-        if forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted { show(.welcome) } else { show(.main) }
+        // debugMain opens the main window regardless of permissions (for design screenshots).
+        let forceMain = UserDefaults.standard.bool(forKey: "debugMain")
+        if !forceMain && (forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted) { show(.welcome) } else { show(.main) }
     }
 
     private func setUpStatusItem() {
@@ -93,11 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .main:
             window = makeWindow(MainWindow(engine: engine), title: "SilentType", hideTitle: false)
             window.styleMask.insert(.resizable)
-            // A unified toolbar makes the sidebar sit under the window buttons, like Mail and Notes.
-            let toolbar = NSToolbar(identifier: "SilentTypeMain")
-            toolbar.displayMode = .iconOnly
-            window.toolbar = toolbar
-            window.toolbarStyle = .unified
+            // No toolbar: each page draws its own title, and the sidebar runs up under the window
+            // buttons, so the top of the window is one seamless surface.
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.titlebarSeparatorStyle = .none
             window.contentMinSize = NSSize(width: 860, height: 600)
             let small = UserDefaults.standard.bool(forKey: "debugMinSize")
             window.setContentSize(small ? NSSize(width: 860, height: 600) : NSSize(width: 900, height: 660))

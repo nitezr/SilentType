@@ -33,12 +33,13 @@ struct VocabularyView: View {
                 Text(tab == .words
                      ? "Names, products and jargon. SilentType prefers these spellings and catches lip look-alikes (“get hub” → GitHub)."
                      : "When SilentType keeps typing the wrong thing, add a fix: what it typed → what you meant. Best for short names.")
+                    .font(Typo.body)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.top, embedded ? -(Space.xl - Space.xs) : 0)
             HStack(spacing: 10) {
-                Picker("", selection: $tab) { ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 180)
+                PageTabs(items: Tab.allCases.map { ($0.rawValue, $0) }, selection: $tab)
                 Spacer(minLength: 16)
                 SearchField(text: $filter).frame(width: 180)
                 Menu {
@@ -56,7 +57,7 @@ struct VocabularyView: View {
             }
             .controlSize(.regular)
 
-            Card {
+            Card(rows: true) {
                 OptionRow(title: "Learn from my corrections",
                           help: "When you respell a word SilentType just typed (pria → Priya), it notices and adds the fix here. It reads only the field it typed into, for about 40 seconds, never password fields or private apps.") {
                     Toggle("", isOn: $learn).labelsHidden().toggleStyle(.switch)
@@ -173,8 +174,8 @@ struct VocabularyView: View {
             }
         }
         .frame(minHeight: 340, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.03)))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.cardStroke))
     }
 
     private func removeButton(_ action: @escaping () -> Void) -> some View {
