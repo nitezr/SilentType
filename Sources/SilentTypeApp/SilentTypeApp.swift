@@ -1,10 +1,15 @@
 import AppKit
 import Combine
+import SilentKit
 import SwiftUI
 
 @main
 enum SilentTypeMain {
     static func main() {
+        if let dir = ProcessInfo.processInfo.environment["SILENTTYPE_RENDER_PILLS"] {
+            MainActor.assumeIsolated { PillSnapshots.render(to: URL(fileURLWithPath: dir)) }
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -112,5 +117,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         window.isReleasedWhenClosed = false
         return window
+    }
+}
+
+
+/// Development aid: draws every pill style to PNGs (`SILENTTYPE_RENDER_PILLS=<folder>`), then quits.
+@MainActor
+enum PillSnapshots {
+    static func render(to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let phases: [(String, DictationEngine.Phase, String?)] = [
+            ("listening", .listening, "Let's meet at four tomorrow"),
+            ("typed", .typed("Let's meet at 4 tomorrow."), "Let's meet at 4 tomorrow."),
+        ]
+        for style in PillStyle.allCases {
+            for (name, phase, label) in phases {
+                let state = PillState(phase: phase, level: 0.6, label: style == .compact && phase == .listening ? nil : label,
+                                      mouth: sampleMouth(), watchingLips: true, faceVisible: true, silent: false,
+                                      warned: false, handsFree: false, keyLabel: "Right Shift ⇧")
+                let view = PillView(style: style, state: state).padding(24).background(Theme.backdrop)
+                save(view, dir.appendingPathComponent("pill-\(style.rawValue)-\(name).png"))
+            }
+        }
+        let grid = LazyVGrid(columns: [GridItem(.fixed(300), spacing: 12), GridItem(.fixed(300), spacing: 12)], spacing: 12) {
+            ForEach(PillStyle.allCases, id: \.self) { s in
+                PillStyleCard(style: s, selected: s == .classic, keyLabel: "Right Shift ⇧") {}
+            }
+        }.padding(20).background(Color(nsColor: .windowBackgroundColor))
+        save(grid, dir.appendingPathComponent("pill-settings.png"))
+
+        var d = SilentKit.Dictation(mode: "voice", raw: ["um so lets meet at four tomorrow near the cafe"],
+                                    text: "So let's meet at 4 tomorrow near the café.", engine: "S1-mini", app: "Notes")
+        d.speechSeconds = 0.42; d.cleanupSeconds = 0.9; d.fellBack = false
+        save(DictationCompare(d: d, close: {}, delete: {}).background(Color(nsColor: .windowBackgroundColor)),
+             dir.appendingPathComponent("history-compare.png"))
+
+        let engine = DictationEngine()
+        save(LearningPage(engine: engine).padding(24).frame(width: 760).background(Color(nsColor: .windowBackgroundColor)),
+             dir.appendingPathComponent("lip-learning.png"))
+    }
+
+    private static func save<V: View>(_ view: V, _ url: URL) {
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        guard let cg = r.cgImage else { return }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    /// A soft grey oval, standing in for a mouth picture.
+    private static func sampleMouth() -> CGImage? {
+        let side = 96
+        var px = [UInt8](repeating: 0, count: side * side)
+        for y in 0..<side { for x in 0..<side {
+            let dx = Double(x - side / 2) / 30, dy = Double(y - side / 2) / 14
+            let d = dx * dx + dy * dy
+            px[y * side + x] = UInt8(max(40, min(200, 170 - (d < 1 ? 110 * (1 - d) : 0) + Double(y) * 0.3)))
+        } }
+        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

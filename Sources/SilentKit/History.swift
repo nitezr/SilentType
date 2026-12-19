@@ -14,6 +14,11 @@ public struct Dictation: Codable, Equatable, Sendable {
     public var clipID: String?
     /// Set when cleanup failed or fell back, with the reason.
     public var cleanupProblem: String?
+    /// Seconds spent turning speech (or lips) into words, and on cleanup.
+    public var speechSeconds: Double?
+    public var cleanupSeconds: Double?
+    /// True when cleanup didn't run or failed and the words were typed as heard.
+    public var fellBack: Bool?
 
     public init(date: Date = Date(), mode: String, raw: [String], text: String, engine: String, app: String?, clipID: String? = nil) {
         self.date = date
@@ -35,6 +40,9 @@ public struct Dictation: Codable, Equatable, Sendable {
         app = try? c.decode(String.self, forKey: .app)
         clipID = try? c.decode(String.self, forKey: .clipID)
         cleanupProblem = try? c.decode(String.self, forKey: .cleanupProblem)
+        speechSeconds = try? c.decode(Double.self, forKey: .speechSeconds)
+        cleanupSeconds = try? c.decode(Double.self, forKey: .cleanupSeconds)
+        fellBack = try? c.decode(Bool.self, forKey: .fellBack)
     }
 }
 
@@ -95,4 +103,45 @@ extension Store {
         e.dateEncodingStrategy = .iso8601
         return e
     }()
+}
+
+
+/// A word-level comparison of what was heard and what was typed, for the History detail.
+public enum WordDiff {
+    public enum Part: Equatable, Sendable {
+        case same(String), removed(String), added(String)
+    }
+
+    /// Longest-common-subsequence over words, compared without case or punctuation so a
+    /// capital letter or a comma counts as the same word. Runs of the same kind are merged.
+    public static func compare(_ before: String, _ after: String) -> [Part] {
+        let a = before.split(whereSeparator: \.isWhitespace).map(String.init)
+        let b = after.split(whereSeparator: \.isWhitespace).map(String.init)
+        func key(_ w: String) -> String { w.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+        let ka = a.map(key), kb = b.map(key)
+        var lcs = Array(repeating: Array(repeating: 0, count: b.count + 1), count: a.count + 1)
+        if !a.isEmpty && !b.isEmpty {
+            for i in stride(from: a.count - 1, through: 0, by: -1) {
+                for j in stride(from: b.count - 1, through: 0, by: -1) {
+                    lcs[i][j] = ka[i] == kb[j] ? lcs[i + 1][j + 1] + 1 : max(lcs[i + 1][j], lcs[i][j + 1])
+                }
+            }
+        }
+        var parts: [Part] = []
+        func push(_ p: Part) {
+            switch (parts.last, p) {
+            case (.same(let x)?, .same(let y)): parts[parts.count - 1] = .same(x + " " + y)
+            case (.removed(let x)?, .removed(let y)): parts[parts.count - 1] = .removed(x + " " + y)
+            case (.added(let x)?, .added(let y)): parts[parts.count - 1] = .added(x + " " + y)
+            default: parts.append(p)
+            }
+        }
+        var i = 0, j = 0
+        while i < a.count || j < b.count {
+            if i < a.count, j < b.count, ka[i] == kb[j] { push(.same(b[j])); i += 1; j += 1 }
+            else if j < b.count, i == a.count || lcs[i][j + 1] >= lcs[i + 1][j] { push(.added(b[j])); j += 1 }
+            else { push(.removed(a[i])); i += 1 }
+        }
+        return parts
+    }
 }

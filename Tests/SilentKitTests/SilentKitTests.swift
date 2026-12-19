@@ -190,3 +190,17 @@ final class DictationKeyTests: XCTestCase {
         XCTAssertEqual(back.dictationKey, .custom)
     }
 }
+
+final class WordDiffTests: XCTestCase {
+    func testMarksChangedWordsOnly() {
+        let parts = WordDiff.compare("um lets meet at four tomorrow", "Let's meet at 4 tomorrow.")
+        XCTAssertTrue(parts.contains(.same("meet at")))
+        XCTAssertTrue(parts.contains(.removed("four")))
+        XCTAssertTrue(parts.contains(.added("4")))
+        XCTAssertTrue(parts.contains(.same("tomorrow.")))
+    }
+
+    func testIdenticalTextHasNoChanges() {
+        XCTAssertEqual(WordDiff.compare("Hello there", "hello there."), [.same("hello there.")])
+    }
+}

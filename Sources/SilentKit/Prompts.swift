@@ -48,6 +48,29 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
     ]
 }
 
+/// How the dictation pill looks.
+public enum PillStyle: String, Codable, CaseIterable, Sendable {
+    case camera, classic, compact, dot
+
+    public var label: String {
+        switch self {
+        case .camera: return "Camera"
+        case .classic: return "Classic"
+        case .compact: return "Compact"
+        case .dot: return "Dot"
+        }
+    }
+
+    public var explanation: String {
+        switch self {
+        case .camera: return "A larger card with your live mouth picture, so you can see the camera is on and your lips are in view."
+        case .classic: return "A pill with a sound meter and your words as you talk."
+        case .compact: return "A small pill with only the sound meter."
+        case .dot: return "Just a dot that pulses while SilentType listens."
+        }
+    }
+}
+
 /// What to do with music and videos while you dictate.
 public enum MediaAction: String, Codable, CaseIterable, Sendable {
     case pause, lower, keep

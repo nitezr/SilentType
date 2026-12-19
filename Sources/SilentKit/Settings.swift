@@ -249,6 +249,7 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Read the app and the text around your cursor so cleanup fits what you're writing.
     public var screenContext = true
     public var showPreview = true
+    public var pillStyle: PillStyle = .classic
     public var cleanup: CleanupEngine = .appleIntelligence
     public var ollamaModel = "qwen3:4b-instruct"
     public var ollamaURL = "http://127.0.0.1:11434"
@@ -302,6 +303,7 @@ public struct Settings: Codable, Equatable, Sendable {
         airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
+        pillStyle = v(.pillStyle, d.pillStyle)
         cleanup = v(.cleanup, d.cleanup)
         openAIModel = v(.openAIModel, d.openAIModel)
         anthropicModel = v(.anthropicModel, d.anthropicModel)
@@ -353,6 +355,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "inputMode": guard let x = pick(InputMode.self) else { return bad(InputMode.self) }; inputMode = x
         case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
         case "mediaAction": guard let x = pick(MediaAction.self) else { return bad(MediaAction.self) }; mediaAction = x
+        case "pillStyle": guard let x = pick(PillStyle.self) else { return bad(PillStyle.self) }; pillStyle = x
         case "defaultPrompt":
             if value.isEmpty || value == "none" { defaultPrompt = nil; break }
             guard let p = prompts.first(where: { $0.id == value || $0.name.lowercased() == value.lowercased() }) else {
@@ -398,5 +401,5 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
-                                      "removeFillers", "mediaAction", "defaultPrompt"]
+                                      "removeFillers", "mediaAction", "pillStyle", "defaultPrompt"]
 }

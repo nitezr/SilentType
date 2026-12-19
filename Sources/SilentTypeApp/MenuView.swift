@@ -25,7 +25,7 @@ struct MenuView: View {
 
             Card(padding: 12) {
                 HStack(spacing: 12) {
-                    ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy).frame(width: 44, height: 44)
+                    ReadinessRing(clips: engine.clipCount, accuracy: nil).frame(width: 44, height: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Lip learning").font(.system(size: 12, weight: .semibold))
                         Text(learningLine).font(.system(size: 11)).foregroundStyle(.secondary)

@@ -371,6 +371,7 @@ final class DictationEngine: ObservableObject {
         Task {
             var raw: [String] = []
             var source = CleanupRequest.Source.speech
+            let speechStart = Date()
             if mode != .silent {
                 let text = (try? await speech.transcribe(samples)) ?? ""
                 if !text.isEmpty { raw.append(text) }
@@ -387,7 +388,9 @@ final class DictationEngine: ObservableObject {
                                               : "I didn't hear anything. Check your microphone."))
                 return
             }
+            let speechSeconds = Date().timeIntervalSince(speechStart)
             phase = .polishing
+            let cleanupStart = Date()
             let vocabulary = Vocabulary.load()
             let style: AppStyle = rawOnly ? .verbatim : OutputRules.style(for: snapshot?.bundleID, settings: settings)
             if settings.removeFillers && style != .verbatim { raw = raw.map(Fillers.remove).filter { !$0.isEmpty } }
@@ -396,6 +399,7 @@ final class DictationEngine: ObservableObject {
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
                                          extra: preset?.instruction, keepFillers: !settings.removeFillers)
             let cleaned = await Cleanup.runDetailed(request, settings: preset?.applied(to: settings) ?? settings)
+            let cleanupSeconds = Date().timeIntervalSince(cleanupStart)
             if let problem = cleaned.problem {
                 cleanupNote = cleaned.fellBack ? "Typed without cleanup · \(problem)" : "Cleaned by \(cleaned.engine) · \(problem)"
             } else {
@@ -420,6 +424,9 @@ final class DictationEngine: ObservableObject {
             var record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
                                              app: snapshot?.appName, clipID: clipID)
             record.cleanupProblem = cleaned.problem
+            record.speechSeconds = speechSeconds
+            record.cleanupSeconds = rawOnly ? nil : cleanupSeconds
+            record.fellBack = cleaned.fellBack
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
             if pasted { show(.typed(text)) }

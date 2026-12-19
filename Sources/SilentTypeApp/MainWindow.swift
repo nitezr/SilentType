@@ -146,7 +146,7 @@ struct HomePage: View {
         VStack(alignment: .leading, spacing: 22) {
             PasteBlockedBanner()
             HStack(alignment: .center, spacing: 20) {
-                ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy)
+                ReadinessRing(clips: engine.clipCount, accuracy: nil)
                     .frame(width: 120, height: 120)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(headline).font(.system(size: 22, weight: .bold))
@@ -248,11 +248,12 @@ struct HistoryPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var search = ""
     @State private var historyVersion = 0
+    @State private var selected: SilentKit.Dictation?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click to copy, right-click for more." : "Kept on this Mac for \(engine.settings.historyDays) days. Click to copy, right-click for more.")
+                SectionTitle(title: "History", detail: engine.settings.historyDays == 0 ? "Kept on this Mac. Click one to see what you said next to what was typed." : "Kept on this Mac for \(engine.settings.historyDays) days. Click one to see what you said next to what was typed.")
                 HStack(spacing: 10) {
                     SearchField(text: $search).frame(maxWidth: 260)
                     Spacer()
@@ -265,11 +266,14 @@ struct HistoryPage: View {
                 }
                 ForEach(Array(items.prefix(100).enumerated()), id: \.offset) { _, d in
                     Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(d.text, forType: .string)
+                        selected = d
                     } label: {
                         HStack(alignment: .firstTextBaseline) {
                             Text(d.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                            if d.fellBack == true || d.cleanupProblem != nil {
+                                Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Theme.amber)
+                                    .help(d.cleanupProblem ?? "Typed without cleanup")
+                            }
                             if let id = d.clipID, ClipStore.hasClip(id) {
                                 Image(systemName: "mouth").font(.caption).foregroundStyle(.secondary).help("Mouth clip saved for lip learning")
                                 if ClipStore.hasMotion(id) {
@@ -284,6 +288,7 @@ struct HistoryPage: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        Button("Compare…") { selected = d }
                         Button("Copy") { copy(d.text) }
                         Button("Copy original") { copy(d.raw.first ?? d.text) }
                         Divider()
@@ -292,6 +297,10 @@ struct HistoryPage: View {
                     Divider()
                 }
             }
+        }
+        .sheet(item: Binding(get: { selected.map(IdentifiedDictation.init) }, set: { selected = $0?.d })) { item in
+            DictationCompare(d: item.d, close: { selected = nil },
+                             delete: { History.delete(date: item.d.date); historyVersion += 1; selected = nil })
         }
     }
 
@@ -351,14 +360,30 @@ struct LearningPage: View {
     @ObservedObject var engine: DictationEngine
     @State private var confirmDelete = false
 
+    private var tuned: Bool { engine.learning.adapterInstalled }
+    private var needed: Int { Learning.typicalClipsNeeded }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 20) {
-                ReadinessRing(clips: engine.clipCount, accuracy: engine.learning.latest?.wordAccuracy).frame(width: 110, height: 110)
+                ReadinessRing(clips: engine.clipCount, accuracy: nil).frame(width: 110, height: 110)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(engine.clipCount) dictations learned").font(.title2.bold())
-                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. That teaches it how your lips move. Audio is never kept.")
+                    Text("\(engine.clipCount) of \(needed) dictations collected").font(.title2.bold())
+                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it will learn your lips from. Audio is never kept.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Card {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Text("Lip model").font(.headline)
+                        StatusChip(text: tuned ? "Tuned to you" : "Not trained on you yet", color: tuned ? Theme.green : Theme.amber)
+                    }
+                    Text(tuned
+                         ? "SilentType has trained on \(engine.learning.lastTrainedClipCount) of your dictations. It retrains as you collect more."
+                         : "It's still using the general lip model, which has never seen your face. Your dictations are being collected; personal training starts at about \(needed). \(max(0, needed - engine.clipCount)) to go.")
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -366,10 +391,17 @@ struct LearningPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("How well it reads your lips").font(.headline)
                     if let latest = engine.learning.latest {
-                        Text("Right now SilentType gets **\(Int(latest.wordAccuracy * 100))%** of your words right from your lips alone (no sound, before cleanup), measured on your last \(min(20, engine.clipCount)) dictations.")
-                            .fixedSize(horizontal: false, vertical: true)
-                        AccuracyChart(points: engine.learning.history)
-                            .frame(height: 90)
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text("\(Int((latest.wordAccuracy * 100).rounded()))%").font(.system(size: 34, weight: .bold, design: .rounded))
+                            Text("of your words read right from lips alone, with no sound and before cleanup. Checked \(latest.date.formatted(.relative(presentation: .named))) on your last \(min(20, latest.clips)) dictations.")
+                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        AccuracyChart(points: engine.learning.history).frame(height: 150)
+                        Label(tuned
+                              ? "Each bar is one check. Small ups and downs are normal because each check uses your latest 20 sentences, which are different every time."
+                              : "Each bar is one check of the general model on your latest 20 sentences. The sentences change each time, so the score moves up and down a little (like 8% then 4%). It won't climb properly until training on your lips starts.",
+                              systemImage: "info.circle")
+                            .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("Not measured yet. It checks itself every 25 dictations, or you can check now.").foregroundStyle(.secondary)
                     }
@@ -377,6 +409,9 @@ struct LearningPage: View {
                         Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
                             .buttonStyle(QuietButtonStyle())
                             .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady)
+                        if !engine.lipModelReady {
+                            Text("Download the lip model in Models to check.").font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
                     }
                 }
@@ -423,9 +458,9 @@ struct LearningPage: View {
 
     private var silentAdvice: String {
         guard let acc = engine.learning.latest?.wordAccuracy else {
-            return "Silent mode works best after \(Learning.typicalClipsNeeded)–200 dictations. You can try it any time; you decide when it's good enough."
+            return "Silent mode works best after \(needed)–200 dictations. You can try it any time; you decide when it's good enough."
         }
-        let pct = Int(acc * 100)
+        let pct = Int((acc * 100).rounded())
         switch acc {
         case ..<0.4: return "At \(pct)% it will still miss a lot. Keep dictating by voice for now, or try Whisper mode, which uses your voice and lips together."
         case ..<0.7: return "At \(pct)% short phrases work well, and cleanup fixes many mistakes. Worth a try."
@@ -434,22 +469,57 @@ struct LearningPage: View {
     }
 }
 
+/// One bar per lip check: the score on top, how many dictations you had under it, on a 0–100% scale.
 struct AccuracyChart: View {
     let points: [LipReadiness]
+
     var body: some View {
-        GeometryReader { geo in
-            let shown = Array(points.suffix(20))
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
-                    VStack(spacing: 2) {
-                        RoundedRectangle(cornerRadius: 3).fill(Theme.accentDiagonal)
-                            .frame(height: max(3, (geo.size.height - 14) * p.wordAccuracy))
-                        Text("\(p.clips)").font(.system(size: 8)).foregroundStyle(.secondary)
+        let shown = Array(points.suffix(12))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .trailing) {
+                    Text("100%"); Spacer(); Text("50%"); Spacer(); Text("0%")
+                }
+                .font(.system(size: 9)).foregroundStyle(.secondary).frame(width: 30)
+                GeometryReader { geo in
+                    ZStack(alignment: .bottomLeading) {
+                        VStack { Divider(); Spacer(); Divider().opacity(0.6); Spacer(); Divider() }
+                        HStack(alignment: .bottom, spacing: 10) {
+                            ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                                VStack(spacing: 3) {
+                                    Text("\(Int((p.wordAccuracy * 100).rounded()))%")
+                                        .font(.system(size: 10, weight: .semibold)).monospacedDigit()
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(p.adapter ? AnyShapeStyle(Theme.accentDiagonal) : AnyShapeStyle(Theme.violet.opacity(0.55)))
+                                        .frame(width: 26, height: max(3, (geo.size.height - 16) * p.wordAccuracy))
+                                }
+                                .help("\(p.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())) · \(p.clips) dictations · \(p.adapter ? "tuned model" : "general model")")
+                            }
+                        }
+                        .padding(.horizontal, 6)
                     }
-                    .frame(maxWidth: 28)
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .bottom)
+            HStack(alignment: .top, spacing: 6) {
+                Color.clear.frame(width: 30, height: 1)
+                HStack(spacing: 10) {
+                    ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                        Text("\(p.clips)").font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit().frame(width: 26)
+                    }
+                }
+                .padding(.horizontal, 6)
+            }
+            HStack(spacing: 6) {
+                Color.clear.frame(width: 30, height: 1)
+                Text("Dictations collected at each check").font(.system(size: 10)).foregroundStyle(.secondary)
+                Spacer()
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.violet.opacity(0.55)).frame(width: 10, height: 8)
+                    Text("General model").font(.system(size: 10)).foregroundStyle(.secondary)
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.accentDiagonal).frame(width: 10, height: 8).padding(.leading, 6)
+                    Text("Tuned to you").font(.system(size: 10)).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
@@ -756,6 +826,18 @@ struct SettingsPage: View {
                     Divider()
                     OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
                         Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Style", detail: "Pick how the pill looks. Camera shows your live mouth picture so you can see the camera is on.")
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(PillStyle.allCases, id: \.self) { style in
+                        PillStyleCard(style: style, selected: engine.settings.pillStyle == style,
+                                      keyLabel: engine.settings.dictationKeyLabel) {
+                            engine.update { $0.pillStyle = style }
+                        }
                     }
                 }
             }
@@ -1196,4 +1278,177 @@ struct PromptEditor: View {
         .frame(width: 520)
         .task { ollamaModels = await OllamaCleanup.installedModels(settings: settings) }
     }
+}
+
+
+/// One choice on the Pill tab: the style drawn with sample values, its name and what it's for.
+struct PillStyleCard: View {
+    let style: PillStyle
+    let selected: Bool
+    let keyLabel: String
+    let choose: () -> Void
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(alignment: .leading, spacing: 10) {
+                // An overlay doesn't size its parent, so a wide pill can't stretch the card.
+                RoundedRectangle(cornerRadius: 12).fill(Theme.backdrop)
+                    .frame(maxWidth: .infinity).frame(height: 120)
+                    .overlay(PillView(style: style, state: sample).scaleEffect(style == .camera ? 0.62 : 0.85))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                HStack(spacing: 6) {
+                    Text(style.label).font(.system(size: 13, weight: .semibold))
+                    if style == .classic { Text("Default").font(.system(size: 10.5, weight: .medium)).foregroundStyle(.secondary) }
+                    Spacer()
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? Theme.violet : .secondary)
+                }
+                Text(style.explanation).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Theme.violet : Color.primary.opacity(0.08),
+                                                                     lineWidth: selected ? 2 : 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var sample: PillState {
+        PillState(phase: .listening, level: 0.55, label: style == .compact || style == .dot ? nil : "Let's meet at four tomorrow",
+                  mouth: nil, watchingLips: true, faceVisible: true, silent: false, warned: false,
+                  handsFree: false, keyLabel: keyLabel)
+    }
+}
+
+private struct IdentifiedDictation: Identifiable {
+    let d: SilentKit.Dictation
+    var id: Date { d.date }
+}
+
+/// What you said next to what was typed, with the words cleanup changed highlighted.
+struct DictationCompare: View {
+    let d: SilentKit.Dictation
+    let close: () -> Void
+    let delete: () -> Void
+
+    private var heard: String { d.raw.first ?? d.text }
+    private var parts: [WordDiff.Part] { WordDiff.compare(heard, d.text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Compare").font(.system(size: 18, weight: .bold))
+                Text(d.date.formatted(.dateTime.weekday().month(.abbreviated).day().hour().minute()))
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Done", action: close).keyboardShortcut(.defaultAction)
+            }
+
+            HStack(spacing: 8) {
+                chip(d.mode.capitalized, "waveform")
+                if let app = d.app { chip(app, "app") }
+                chip(engineLabel, d.fellBack == true ? "exclamationmark.triangle" : "sparkles")
+                if let s = d.speechSeconds { chip("Words in \(seconds(s))", "timer") }
+                if let s = d.cleanupSeconds, d.fellBack != true { chip("Cleanup \(seconds(s))", "timer") }
+            }
+
+            if d.fellBack == true || d.cleanupProblem != nil {
+                Label(d.fellBack == true ? "Cleanup didn't run, so your words were typed as heard. \(d.cleanupProblem ?? "")"
+                                         : "Cleaned by \(d.engine), with a note: \(d.cleanupProblem ?? "")",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12)).foregroundStyle(Theme.amber)
+            }
+
+            HStack(alignment: .top, spacing: 14) {
+                column(title: "What you said", subtitle: d.mode == "silent" ? "Read from your lips · removed words in pink" : "Heard from your voice · removed words in pink",
+                       text: highlighted(showAdded: false, colour: Theme.pink), copy: heard)
+                column(title: "What was typed", subtitle: changedSummary,
+                       text: highlighted(showAdded: true, colour: Theme.green), copy: d.text)
+            }
+
+            if d.raw.count > 1 {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Other guesses").font(.system(size: 12, weight: .semibold))
+                    ForEach(Array(d.raw.dropFirst().enumerated()), id: \.offset) { _, g in
+                        Text(g).font(.system(size: 12)).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+
+            HStack {
+                if let id = d.clipID, ClipStore.hasClip(id) {
+                    Label(ClipStore.hasMotion(id) ? "Mouth clip and AirPods motion saved for learning" : "Mouth clip saved for learning",
+                          systemImage: "mouth").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Delete", role: .destructive, action: delete)
+            }
+        }
+        .padding(22)
+        .frame(width: 720)
+    }
+
+    private var changedSummary: String {
+        if d.fellBack == true || d.engine.isEmpty || d.engine == "None" { return "Typed as heard" }
+        let changed = parts.contains { if case .same = $0 { return false }; return true }
+        return changed ? "Changed by \(d.engine) · new words in green" : "\(d.engine) changed no words"
+    }
+
+    private var engineLabel: String {
+        if d.fellBack == true { return "Typed without cleanup" }
+        return d.engine.isEmpty ? "No cleanup" : d.engine
+    }
+
+    /// The left column shows heard words with removed ones marked; the right shows typed words with added ones marked.
+    private func highlighted(showAdded: Bool, colour: Color) -> Text {
+        var out = Text("")
+        var first = true
+        for p in parts {
+            let words: String
+            let marked: Bool
+            switch p {
+            case .same(let w): words = w; marked = false
+            case .removed(let w): if showAdded { continue }; words = w; marked = true
+            case .added(let w): if !showAdded { continue }; words = w; marked = true
+            }
+            let piece = marked ? Text(words).foregroundColor(colour).bold() : Text(words)
+            out = first ? piece : out + Text(" ") + piece
+            first = false
+        }
+        return out
+    }
+
+    private func column(title: String, subtitle: String, text: Text, copy: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(copy, forType: .string)
+                } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.borderless).help("Copy")
+            }
+            text.font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 90, alignment: .topLeading)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func chip(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.system(size: 11, weight: .medium)).lineLimit(1).fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+    }
+
+    private func seconds(_ s: Double) -> String { s < 1 ? "\(Int(s * 1000)) ms" : String(format: "%.1f s", s) }
 }
