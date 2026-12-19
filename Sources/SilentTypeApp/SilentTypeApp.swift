@@ -203,7 +203,7 @@ enum PillSnapshots {
 enum LipEval {
     static func run() {
         guard let folder = DictationEngine.lipModelFolder(),
-              let network = try? CoreMLLipNetwork(folder: folder) else { print("no lip model"); return }
+              let network = try? CoreMLLipNetwork(folder: folder, personalEncoder: ProcessInfo.processInfo.environment["SILENTTYPE_LIP_GENERAL"] == nil ? DictationEngine.personalFolder() : nil) else { print("no lip model"); return }
         let reader = LipReader(network: network, tokens: network.tokens)
         for clip in ClipStore.all() {
             guard let frames = ClipStore.frames(clip) else { continue }

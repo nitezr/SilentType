@@ -217,15 +217,42 @@ final class DictationEngine: ObservableObject {
         checkLipReadiness()
     }
 
+    /// The lip encoder tuned to your face, if one has been trained (Models/Personal).
+    nonisolated static func personalFolder() -> URL? {
+        let dir = Store.modelsFolder.appendingPathComponent("Personal", isDirectory: true)
+        return FileManager.default.fileExists(atPath: dir.appendingPathComponent("LipEncoder.mlmodelc").path) ? dir : nil
+    }
+
+    /// Records a newly installed personal model once, with the score it got on clips it never
+    /// trained on (Personal/training.json, written by scripts/train_personal.py).
+    private func notePersonalModel(installed: Bool) {
+        var state = Learning.load()
+        guard installed != state.adapterInstalled else { return }
+        state.adapterInstalled = installed
+        if installed, let dir = Self.personalFolder(),
+           let data = try? Data(contentsOf: dir.appendingPathComponent("training.json")),
+           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let after = info["after"] as? Double {
+            let clips = ((info["train"] as? Int) ?? 0) + ((info["test"] as? Int) ?? 0)
+            state.lastTrainedClipCount = clips
+            state.history.append(LipReadiness(date: Date(), clips: clips, wordAccuracy: after, adapter: true))
+        }
+        Learning.save(state)
+        learning = state
+    }
+
     private func loadLipModel() {
         guard let folder = Self.lipModelFolder() else { return }
         Task.detached(priority: .utility) {
-            guard let network = try? CoreMLLipNetwork(folder: folder) else { return }
+            let personal = Self.personalFolder()
+            guard let network = (try? CoreMLLipNetwork(folder: folder, personalEncoder: personal))
+                ?? (try? CoreMLLipNetwork(folder: folder)) else { return }
             let reader = LipReader(network: network, tokens: network.tokens)
             await MainActor.run {
                 self.reader = reader
                 self.lipModelReady = true
                 self.redoBrokenChecks()
+                self.notePersonalModel(installed: personal != nil)
             }
         }
     }
@@ -496,8 +523,10 @@ final class DictationEngine: ObservableObject {
     /// no cleanup). This is the number shown before you decide to switch to silent.
     func checkLipReadiness() {
         guard let reader, !checkingLips else { return }
-        let clips = Array(ClipStore.all().suffix(20))
-        guard !clips.isEmpty else { return }
+        // A tuned model is only scored on clips recorded after its training, so the number stays fair.
+        let pool = learning.adapterInstalled ? Array(ClipStore.all().dropFirst(learning.lastTrainedClipCount)) : ClipStore.all()
+        let clips = Array(pool.suffix(20))
+        guard clips.count >= (learning.adapterInstalled ? 5 : 1) else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
         let total = ClipStore.count

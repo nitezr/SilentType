@@ -17,14 +17,15 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     public let tokens: TokenTable
 
     /// `folder` holds LipEncoder and LipDecoder (.mlmodelc, or .mlpackage to compile) and vocab.txt.
-    public init(folder: URL) throws {
+    /// `personalEncoder`, if given, is a folder holding a LipEncoder tuned to one person's face.
+    public init(folder: URL, personalEncoder: URL? = nil) throws {
         let config = MLModelConfiguration()
         // CPU only. The models are stored in 16-bit floats, and on the GPU and Neural Engine the
         // encoder's activations overflow on real mouth video: it then returns noise and the reader
         // falls back to stock phrases ("I don't know"). On the CPU it matches the original model,
         // and a 2-second clip still takes about 60 ms.
         config.computeUnits = .cpuOnly
-        encoder = try MLModel(contentsOf: try Self.compiled("LipEncoder", in: folder), configuration: config)
+        encoder = try MLModel(contentsOf: try Self.compiled("LipEncoder", in: personalEncoder ?? folder), configuration: config)
         decoder = try MLModel(contentsOf: try Self.compiled("LipDecoder", in: folder), configuration: config)
         let vocab = folder.appendingPathComponent("vocab.txt")
         guard FileManager.default.fileExists(atPath: vocab.path) else { throw LoadError.missing("vocab.txt") }
