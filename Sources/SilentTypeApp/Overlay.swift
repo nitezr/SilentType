@@ -8,9 +8,11 @@ import SwiftUI
 @MainActor
 final class Overlay {
     private let panel: NSPanel
+    private let engine: DictationEngine
     private var watcher: AnyCancellable?
 
     init(engine: DictationEngine) {
+        self.engine = engine
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 150),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.isOpaque = false
@@ -36,7 +38,9 @@ final class Overlay {
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let visible = screen?.visibleFrame else { return }
         let size = panel.frame.size
-        panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.minY + 16))
+        // The panel is taller than the pill; the pill hugs the edge it's placed against.
+        let y = engine.settings.pillPosition == .top ? visible.maxY - size.height : visible.minY
+        panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: y))
     }
 }
 
@@ -44,9 +48,10 @@ struct OverlayView: View {
     @ObservedObject var engine: DictationEngine
 
     var body: some View {
+        let top = engine.settings.pillPosition == .top
         PillView(style: engine.settings.pillStyle, state: state)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .top : .bottom)
+            .padding(top ? .top : .bottom, top ? 8 : 6)
             .animation(.easeOut(duration: 0.15), value: engine.phase)
     }
 
@@ -92,7 +97,8 @@ struct PillView: View {
 
     var body: some View {
         switch style {
-        case .camera: cameraCard
+        case .camera: cameraPill(words: true)
+        case .cameraOnly: cameraPill(words: false)
         case .classic: classic
         case .compact: compact
         case .dot: dot
@@ -161,61 +167,43 @@ struct PillView: View {
 
     // MARK: Camera
 
-    private var cameraCard: some View {
-        HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14).fill(.white.opacity(0.06))
-                if let mouth = state.mouth {
-                    Image(decorative: mouth, scale: 1).resizable().interpolation(.medium)
-                        .clipShape(RoundedRectangle(cornerRadius: 14))
-                } else {
-                    Image(systemName: state.watchingLips ? "camera.fill" : "video.slash.fill")
-                        .font(.system(size: 22)).foregroundStyle(.white.opacity(0.35))
-                }
+    /// A round mouth picture at the front of the pill. Its ring is green while your lips are in
+    /// view and amber when they aren't, so no extra words are needed.
+    @ViewBuilder private func cameraPill(words: Bool) -> some View {
+        HStack(spacing: 9) {
+            if state.listening {
+                mouthBubble
+                symbol(meterWidth: 3)
+            } else {
+                symbol(meterWidth: 3)
             }
-            .frame(width: 88, height: 88)
-            .overlay(RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(state.listening && state.watchingLips ? (state.faceVisible ? Theme.green : Theme.amber) : .white.opacity(0.12),
-                              lineWidth: 2))
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    symbol(meterWidth: 3)
-                    Text(headline).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                }
-                Text(state.label ?? subline)
-                    .font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(2).truncationMode(state.listening ? .head : .tail)
-                    .frame(width: 230, alignment: .leading)
-                if state.listening && state.watchingLips {
-                    HStack(spacing: 5) {
-                        Circle().fill(state.faceVisible ? Theme.green : Theme.amber).frame(width: 6, height: 6)
-                        Text(state.faceVisible ? "Camera on · lips in view" : "Camera on · can't see your lips")
-                            .font(.system(size: 10.5, weight: .medium)).foregroundStyle(.white.opacity(0.6))
-                    }
-                }
+            if let text = state.label, words || !state.listening {
+                Text(text)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .lineLimit(1)
+                    .truncationMode(state.listening ? .head : .tail)
+                    .frame(maxWidth: 300, alignment: .leading)
             }
         }
-        .padding(12)
-        .modifier(PillChrome(shape: RoundedRectangle(cornerRadius: 22)))
+        .padding(.leading, state.listening ? 5 : 14)
+        .padding(.trailing, 14)
+        .frame(height: 40)
+        .modifier(PillChrome(shape: Capsule()))
     }
 
-    private var headline: String {
-        switch state.phase {
-        case .listening: return state.silent ? "Reading your lips" : (state.handsFree ? "Listening · hands-free" : "Listening")
-        case .transcribing: return "Writing it down"
-        case .polishing: return "Tidying up"
-        case .typed: return state.warned ? "Typed without cleanup" : "Typed"
-        case .problem: return "Something's wrong"
-        case .idle: return ""
+    private var mouthBubble: some View {
+        ZStack {
+            Circle().fill(.white.opacity(0.08))
+            if let mouth = state.mouth {
+                Image(decorative: mouth, scale: 1).resizable().interpolation(.medium).clipShape(Circle())
+            } else {
+                Image(systemName: "camera.fill").font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+            }
         }
-    }
-
-    private var subline: String {
-        switch state.phase {
-        case .listening: return state.handsFree ? "Tap \(state.keyLabel) to finish." : "Let go of \(state.keyLabel) to finish."
-        default: return ""
-        }
+        .frame(width: 30, height: 30)
+        .overlay(Circle().strokeBorder(state.watchingLips ? (state.faceVisible ? Theme.green : Theme.amber) : .white.opacity(0.15), lineWidth: 2))
+        .help(state.faceVisible ? "Lips in view" : "Can't see your lips")
     }
 
     // MARK: Parts
