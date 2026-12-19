@@ -28,27 +28,59 @@ enum AudioDevices {
 
     static func device(uid: String) -> AudioDeviceID? { inputs().first { $0.uid == uid }?.id }
 
-    /// Points the engine's input at a microphone. With Automatic (nil), it follows macOS, except
-    /// that it skips a Bluetooth headset's mic in favour of the Mac's own: opening a headset mic
-    /// switches AirPods and other headphones into low-quality call mode, so music sounds thin
-    /// and distorted until they switch back.
-    static func use(_ uid: String?, on engine: AVAudioEngine) {
-        guard let unit = engine.inputNode.audioUnit else { return }
-        var chosen: AudioDeviceID?
-        if let uid { chosen = device(uid: uid) } else { chosen = avoidingHeadset() }
-        guard var id = chosen ?? defaultInput() else { return }
-        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                             &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+    /// What kind of microphone this is, which sets its place in SilentType's own order.
+    enum Kind: Int, Comparable {
+        case builtIn = 0, wired, iPhone, virtual, bluetooth
+        static func < (a: Kind, b: Kind) -> Bool { a.rawValue < b.rawValue }
+        var label: String {
+            switch self {
+            case .builtIn: return "Built-in"
+            case .wired: return "Wired / USB"
+            case .iPhone: return "iPhone"
+            case .virtual: return "Virtual"
+            case .bluetooth: return "Bluetooth headset"
+            }
+        }
     }
 
-    /// The Mac's built-in mic when macOS's default input is a Bluetooth headset, else nil.
-    static func avoidingHeadset() -> AudioDeviceID? {
-        guard let current = defaultInput(), isBluetooth(current) else { return nil }
-        return inputs().first { transport($0.id) == kAudioDeviceTransportTypeBuiltIn }?.id
+    static func kind(_ input: Input) -> Kind {
+        let t = transport(input.id)
+        if t == kAudioDeviceTransportTypeBuiltIn { return .builtIn }
+        if t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE { return .bluetooth }
+        if t == kAudioDeviceTransportTypeVirtual || t == kAudioDeviceTransportTypeAggregate { return .virtual }
+        if t == kAudioDeviceTransportTypeContinuityCaptureWired || t == kAudioDeviceTransportTypeContinuityCaptureWireless
+            || input.name.localizedCaseInsensitiveContains("iphone") { return .iPhone }
+        if t == kAudioDeviceTransportTypeUSB || t == kAudioDeviceTransportTypeFireWire
+            || t == kAudioDeviceTransportTypeThunderbolt || t == kAudioDeviceTransportTypePCI { return .wired }
+        return .virtual
     }
 
-    /// True when Automatic would pass over the default (Bluetooth) mic right now.
-    static var skippingHeadsetMic: Bool { avoidingHeadset() != nil }
+    /// Connected mics in SilentType's own order. Bluetooth headset mics come last: opening one
+    /// switches the headphones into call mode, which makes music sound thin and mono.
+    static func ranked() -> [Input] {
+        inputs().enumerated().sorted { l, r in
+            let a = kind(l.element), b = kind(r.element)
+            return a == b ? l.offset < r.offset : a < b
+        }.map(\.element)
+    }
+
+    /// The full order to show and use: the user's list first, then any other connected mic.
+    static func order(priority: [String]) -> [String] {
+        var seen = Set<String>()
+        return (priority + ranked().map(\.uid)).filter { seen.insert($0).inserted }
+    }
+
+    /// The first connected mic in the user's order.
+    static func pick(priority: [String]) -> Input? {
+        let connected = inputs()
+        for uid in order(priority: priority) { if let m = connected.first(where: { $0.uid == uid }) { return m } }
+        return nil
+    }
+
+    /// True when the mic SilentType will use is a Bluetooth headset.
+    static func willUseHeadset(priority: [String]) -> Bool {
+        pick(priority: priority).map { kind($0) == .bluetooth } ?? false
+    }
 
     static func defaultInput() -> AudioDeviceID? {
         var id = AudioDeviceID(0)
@@ -59,12 +91,7 @@ enum AudioDevices {
         return id
     }
 
-    static func isBluetooth(_ id: AudioDeviceID) -> Bool {
-        let t = transport(id)
-        return t == kAudioDeviceTransportTypeBluetooth || t == kAudioDeviceTransportTypeBluetoothLE
-    }
-
-    private static func transport(_ id: AudioDeviceID) -> UInt32 {
+    static func transport(_ id: AudioDeviceID) -> UInt32 {
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,

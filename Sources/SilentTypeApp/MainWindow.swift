@@ -780,15 +780,7 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
                 Card(rows: true) {
-                    OptionRow(title: "Microphone", help: AudioDevices.skippingHeadsetMic
-                              ? "Automatic is using the Mac's microphone, not your headphones' mic, so your music keeps full sound quality."
-                              : "Automatic follows macOS, but uses the Mac's own microphone when headphones are connected, so music keeps full sound quality.") {
-                        Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
-                                                      set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
-                            Text("Automatic").tag("")
-                            ForEach(mics) { Text($0.name).tag($0.uid) }
-                        }.labelsHidden().frame(width: 240)
-                    }
+                    MicOrderList(engine: engine)
                     Divider()
                     OptionRow(title: "Start and stop sounds", help: "A soft click when SilentType starts and stops listening.") {
                         Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
@@ -1452,4 +1444,82 @@ struct DictationCompare: View {
     }
 
     private func seconds(_ s: Double) -> String { s < 1 ? "\(Int(s * 1000)) ms" : String(format: "%.1f s", s) }
+}
+
+
+/// The microphones in the order SilentType tries them: the first one that's connected is used.
+/// Bluetooth headset mics start at the bottom because opening one makes music sound flat.
+struct MicOrderList: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var connected: [AudioDevices.Input] = []
+
+    private var order: [String] { AudioDevices.order(priority: engine.settings.micPriority) }
+    private var inUse: String? { AudioDevices.pick(priority: engine.settings.micPriority)?.uid }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Microphone order").font(Typo.body.weight(.medium))
+                Text("SilentType uses the first microphone on this list that's connected. Move one up to prefer it.")
+                    .font(Typo.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(order.enumerated()), id: \.element) { index, uid in
+                row(index: index, uid: uid)
+            }
+            if engine.settings.micPriority.isEmpty == false {
+                Button("Reset to the recommended order") { save([]) }
+                    .buttonStyle(.link).font(Typo.caption)
+            }
+        }
+        .padding(.vertical, Space.s)
+        .onAppear { connected = AudioDevices.inputs() }
+    }
+
+    private func row(index: Int, uid: String) -> some View {
+        let mic = connected.first { $0.uid == uid }
+        let kind = mic.map(AudioDevices.kind)
+        let name = mic?.name ?? engine.settings.micNames[uid] ?? "Microphone"
+        return HStack(spacing: Space.s) {
+            Text("\(index + 1)").font(Typo.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text(name).font(Typo.body).lineLimit(1)
+                    if uid == inUse {
+                        Text("In use").font(Typo.caption.weight(.medium)).foregroundStyle(Theme.violet)
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Theme.violet.opacity(0.12), in: Capsule()).fixedSize()
+                    }
+                }
+                Text(mic == nil ? "Not connected" : kind == .bluetooth
+                     ? "Bluetooth headset · switches headphones to call quality while in use"
+                     : (kind?.label ?? ""))
+                    .font(Typo.caption).foregroundStyle(kind == .bluetooth ? Color.orange : .secondary).lineLimit(1)
+            }
+            Spacer(minLength: Space.s)
+            Button { move(uid, by: -1) } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.borderless).disabled(index == 0).help("Prefer this microphone")
+            Button { move(uid, by: 1) } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless).disabled(index == order.count - 1).help("Use this one later")
+        }
+        .opacity(mic == nil ? 0.55 : 1)
+    }
+
+    private func move(_ uid: String, by step: Int) {
+        var list = order
+        guard let i = list.firstIndex(of: uid) else { return }
+        let j = i + step
+        guard list.indices.contains(j) else { return }
+        list.swapAt(i, j)
+        save(list)
+    }
+
+    private func save(_ list: [String]) {
+        var names = engine.settings.micNames
+        for m in connected { names[m.uid] = m.name }
+        engine.update {
+            $0.micPriority = list
+            $0.micNames = names.filter { list.contains($0.key) }
+            $0.micUID = nil
+        }
+    }
 }

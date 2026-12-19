@@ -239,6 +239,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var cameraID: String?
     /// Core Audio UID of the chosen microphone; nil follows the system default.
     public var micUID: String?
+    /// Microphones in the order the user prefers (Core Audio UIDs). The first one that is
+    /// connected is used. Empty means SilentType's own order: built-in, wired, iPhone, Bluetooth.
+    public var micPriority: [String] = []
+    /// Last known names for the microphones in micPriority, so unplugged ones still show by name.
+    public var micNames: [String: String] = [:]
     public var playSounds = true
     /// Shows your words in the pill while you talk.
     public var liveDraft = true
@@ -302,6 +307,10 @@ public struct Settings: Codable, Equatable, Sendable {
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
         micUID = try? c.decode(String.self, forKey: .micUID)
+        micPriority = v(.micPriority, d.micPriority)
+        micNames = v(.micNames, d.micNames)
+        // Older builds had one chosen mic: keep it as the first choice.
+        if micPriority.isEmpty, let micUID { micPriority = [micUID] }
         playSounds = v(.playSounds, d.playSounds)
         liveDraft = v(.liveDraft, d.liveDraft)
         learnLips = v(.learnLips, d.learnLips)

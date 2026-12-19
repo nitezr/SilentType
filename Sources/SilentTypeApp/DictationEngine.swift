@@ -279,7 +279,7 @@ final class DictationEngine: ObservableObject {
             return
         }
         if mode != .silent {
-            do { try audio.start(deviceUID: settings.micUID) } catch {
+            do { try audio.start(priority: settings.micPriority) } catch {
                 if cameraOn { camera.stop() }
                 show(.problem(error.localizedDescription))
                 return
