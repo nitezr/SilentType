@@ -29,7 +29,7 @@
 - **Filler words removed.** Um, uh, erm and hmm are dropped automatically. Turn it off to keep every word.
 - **Music pauses while you talk.** Spotify, Music or YouTube pause when you start and resume when you stop, or just get quieter.
 - **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
-- **Everyday dictation basics.** Pick your microphone, start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
+- **Everyday dictation basics.** A microphone order (the first connected mic wins; Bluetooth headset mics go last so your music keeps full quality), start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
 - **History and stats.** Search, copy, delete or export past dictations, re-paste the last one from the menu, and see words today, speaking speed and time saved.
 - **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
 - **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
