@@ -37,7 +37,7 @@ struct VocabularyView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.top, embedded ? -Space.m : 0)
+            .padding(.top, embedded ? -(Space.xl - Space.xs) : 0)
             HStack(spacing: 10) {
                 PageTabs(items: Tab.allCases.map { ($0.rawValue, $0) }, selection: $tab)
                 Spacer(minLength: 16)

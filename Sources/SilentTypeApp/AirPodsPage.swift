@@ -85,7 +85,7 @@ struct AirPodsPage: View {
                 Spacer(minLength: Space.m)
                 StatusPill(text: statusText, on: monitor.streaming)
             }
-            .padding(.top, -Space.m)
+            .padding(.top, -(Space.xl - Space.xs))
 
             MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion)
 

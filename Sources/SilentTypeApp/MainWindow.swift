@@ -280,7 +280,7 @@ struct HistoryPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(engine.settings.historyDays == 0 ? "Kept on this Mac. Click one to see what you said next to what was typed." : "Kept on this Mac for \(engine.settings.historyDays) days. Click one to see what you said next to what was typed.")
                     .font(Typo.body).foregroundStyle(.secondary)
-                    .padding(.top, -Space.m)
+                    .padding(.top, -(Space.xl - Space.xs))
                 HStack(spacing: 10) {
                     SearchField(text: $search).frame(maxWidth: 260)
                     Spacer()
