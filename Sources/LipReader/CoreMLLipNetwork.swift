@@ -26,7 +26,10 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
         // and a 2-second clip still takes about 60 ms.
         config.computeUnits = .cpuOnly
         encoder = try MLModel(contentsOf: try Self.compiled("LipEncoder", in: personalEncoder ?? folder), configuration: config)
-        decoder = try MLModel(contentsOf: try Self.compiled("LipDecoder", in: folder), configuration: config)
+        // The decoder is safe on the GPU (same top token as the CPU) and about twice as fast there.
+        let decoderConfig = MLModelConfiguration()
+        decoderConfig.computeUnits = .cpuAndGPU
+        decoder = try MLModel(contentsOf: try Self.compiled("LipDecoder", in: folder), configuration: decoderConfig)
         let vocab = folder.appendingPathComponent("vocab.txt")
         guard FileManager.default.fileExists(atPath: vocab.path) else { throw LoadError.missing("vocab.txt") }
         tokens = try TokenTable(contentsOf: vocab)

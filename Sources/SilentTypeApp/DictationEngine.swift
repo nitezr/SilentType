@@ -217,6 +217,15 @@ final class DictationEngine: ObservableObject {
         checkLipReadiness()
     }
 
+    /// A task's result if it finishes within `seconds`, else nil (the task keeps running).
+    nonisolated static func value<T: Sendable>(of task: Task<T, Never>, within seconds: Double) async -> T? {
+        await withCheckedContinuation { (done: CheckedContinuation<T?, Never>) in
+            let once = Once()
+            Task { let v = await task.value; if once.claim() { done.resume(returning: v) } }
+            Task { try? await Task.sleep(for: .seconds(seconds)); if once.claim() { done.resume(returning: nil) } }
+        }
+    }
+
     /// The lip encoder tuned to your face, if one has been trained (Models/Personal).
     nonisolated static func personalFolder() -> URL? {
         let dir = Store.modelsFolder.appendingPathComponent("Personal", isDirectory: true)
@@ -415,17 +424,27 @@ final class DictationEngine: ObservableObject {
             var raw: [String] = []
             var source = CleanupRequest.Source.speech
             let speechStart = Date()
+            // Lip reading runs alongside speech recognition, not after it.
+            let lipTask: Task<[String], Never>? = (reader != nil && lipClip != nil) ? Task.detached(priority: .userInitiated) {
+                guard let reader, let lipClip else { return [] }
+                return ((try? reader.read(lipClip)) ?? []).map(\.text).filter { !$0.isEmpty }
+            } : nil
             if mode != .silent {
                 let text = (try? await speech.transcribe(samples)) ?? ""
                 if !text.isEmpty { raw.append(text) }
             }
-            // In Voice mode, if no speech was heard (you mouthed the words), read your lips instead.
-            if mode != .voice || raw.isEmpty, let reader, let lipClip {
-                let guesses = await Task.detached(priority: .userInitiated) {
-                    ((try? reader.read(lipClip)) ?? []).map(\.text).filter { !$0.isEmpty }
-                }.value
-                if mode == .silent || raw.isEmpty { source = .lips }
-                raw.append(contentsOf: guesses)
+            if let lipTask {
+                if mode == .silent || raw.isEmpty {
+                    // Lips are all we have (Silent mode, or mouthed words in Voice mode): wait for them.
+                    source = .lips
+                    raw.append(contentsOf: await lipTask.value)
+                } else if mode == .hybrid {
+                    // Speech already heard you: use the lips only if they're ready almost at once,
+                    // so Whisper mode stays as quick as Voice mode.
+                    raw.append(contentsOf: await Self.value(of: lipTask, within: 0.35) ?? [])
+                } else {
+                    lipTask.cancel()
+                }
             }
             guard !raw.isEmpty else {
                 show(.problem(mode == .silent ? "I couldn't make out any words. Try moving your lips a little more."
@@ -640,4 +659,12 @@ final class DictationEngine: ObservableObject {
                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
+}
+
+
+/// Lets exactly one of several racing callers through.
+final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taken = false
+    func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
 }
