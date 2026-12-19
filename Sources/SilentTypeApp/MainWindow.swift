@@ -801,10 +801,12 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Microphone and sounds", detail: "Where SilentType listens, and how it lets you know.")
                 Card(rows: true) {
-                    OptionRow(title: "Microphone", help: "System default follows whatever macOS uses, such as AirPods when they connect.") {
+                    OptionRow(title: "Microphone", help: AudioDevices.skippingHeadsetMic
+                              ? "Automatic is using the Mac's microphone, not your headphones' mic, so your music keeps full sound quality."
+                              : "Automatic follows macOS, but uses the Mac's own microphone when headphones are connected, so music keeps full sound quality.") {
                         Picker("", selection: Binding(get: { engine.settings.micUID ?? "" },
                                                       set: { v in engine.update { $0.micUID = v.isEmpty ? nil : v } })) {
-                            Text("System default").tag("")
+                            Text("Automatic").tag("")
                             ForEach(mics) { Text($0.name).tag($0.uid) }
                         }.labelsHidden().frame(width: 240)
                     }
