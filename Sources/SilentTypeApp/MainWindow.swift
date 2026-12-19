@@ -720,7 +720,7 @@ struct SettingsPage: View {
                         Toggle("", isOn: binding(\.playSounds)).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
-                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing. Pausing uses the play/pause key, so it works with Spotify, Music, YouTube and more.") {
+                    OptionRow(title: "Music while you dictate", help: "Only acts when something is playing, and only resumes what it paused. Works with Music, Spotify and other players that show in Now Playing. Never starts music.") {
                         Picker("", selection: Binding(get: { engine.settings.mediaAction }, set: { v in engine.update { $0.mediaAction = v } })) {
                             ForEach(MediaAction.allCases, id: \.self) { Text($0.label).tag($0) }
                         }.labelsHidden().frame(width: 200)
