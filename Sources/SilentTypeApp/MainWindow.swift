@@ -1458,20 +1458,21 @@ struct MicOrderList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Microphone order").font(Typo.body.weight(.medium))
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text("Microphone order").font(Typo.rowTitle)
                 Text("SilentType uses the first microphone on this list that's connected. Move one up to prefer it.")
-                    .font(Typo.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            .padding(.bottom, Space.xs)
             ForEach(Array(order.enumerated()), id: \.element) { index, uid in
                 row(index: index, uid: uid)
             }
             if engine.settings.micPriority.isEmpty == false {
                 Button("Reset to the recommended order") { save([]) }
-                    .buttonStyle(.link).font(Typo.caption)
+                    .buttonStyle(.link).font(Typo.help)
             }
         }
-        .padding(.vertical, Space.s)
+        .padding(.vertical, Space.m)
         .onAppear { connected = AudioDevices.inputs() }
     }
 
@@ -1479,21 +1480,21 @@ struct MicOrderList: View {
         let mic = connected.first { $0.uid == uid }
         let kind = mic.map(AudioDevices.kind)
         let name = mic?.name ?? engine.settings.micNames[uid] ?? "Microphone"
-        return HStack(spacing: Space.s) {
-            Text("\(index + 1)").font(Typo.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+        return HStack(spacing: Space.m) {
+            Text("\(index + 1)").font(Typo.help.monospacedDigit()).foregroundStyle(.secondary).frame(width: 16)
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(spacing: Space.s) {
                     Text(name).font(Typo.body).lineLimit(1)
                     if uid == inUse {
-                        Text("In use").font(Typo.caption.weight(.medium)).foregroundStyle(Theme.violet)
-                            .padding(.horizontal, 6).padding(.vertical, 1)
+                        Text("In use").font(Typo.caption.weight(.semibold)).foregroundStyle(Theme.violet)
+                            .padding(.horizontal, Space.s).padding(.vertical, Space.xxs)
                             .background(Theme.violet.opacity(0.12), in: Capsule()).fixedSize()
                     }
                 }
                 Text(mic == nil ? "Not connected" : kind == .bluetooth
                      ? "Bluetooth headset · switches headphones to call quality while in use"
                      : (kind?.label ?? ""))
-                    .font(Typo.caption).foregroundStyle(kind == .bluetooth ? Color.orange : .secondary).lineLimit(1)
+                    .font(Typo.help).foregroundStyle(kind == .bluetooth ? Theme.amber : .secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
             Button { move(uid, by: -1) } label: { Image(systemName: "chevron.up") }
@@ -1501,6 +1502,8 @@ struct MicOrderList: View {
             Button { move(uid, by: 1) } label: { Image(systemName: "chevron.down") }
                 .buttonStyle(.borderless).disabled(index == order.count - 1).help("Use this one later")
         }
+        .controlSize(.small)
+        .padding(.vertical, Space.xs)
         .opacity(mic == nil ? 0.55 : 1)
     }
 
