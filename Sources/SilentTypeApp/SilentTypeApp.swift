@@ -138,7 +138,7 @@ enum PillSnapshots {
         ]
         for style in PillStyle.allCases {
             for (name, phase, label) in phases {
-                let state = PillState(phase: phase, level: 0.6, label: style == .compact && phase == .listening ? nil : label,
+                let state = PillState(phase: phase, level: 0.6, label: [.compact, .cameraOnly].contains(style) && phase == .listening ? nil : label,
                                       mouth: sampleMouth(), watchingLips: true, faceVisible: true, silent: false,
                                       warned: false, handsFree: false, keyLabel: "Right Shift ⇧")
                 let view = PillView(style: style, state: state).padding(24).background(Theme.backdrop)
@@ -176,7 +176,7 @@ enum PillSnapshots {
     }
 
     /// A soft grey oval, standing in for a mouth picture.
-    private static func sampleMouth() -> CGImage? {
+    static func sampleMouth() -> CGImage? {
         let side = 96
         var px = [UInt8](repeating: 0, count: side * side)
         for y in 0..<side { for x in 0..<side {

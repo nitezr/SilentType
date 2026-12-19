@@ -841,7 +841,7 @@ struct SettingsPage: View {
     private var overlayTab: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Dictation pill", detail: "The small pill at the bottom of the screen while you dictate.")
+                SectionTitle(title: "Dictation pill", detail: "The small pill that shows while you dictate.")
                 Card(rows: true) {
                     OptionRow(title: "Show the dictation pill", help: "Shows that SilentType is listening, then what it typed.") {
                         Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
@@ -849,6 +849,12 @@ struct SettingsPage: View {
                     Divider()
                     OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
                         Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Position", help: "Move it to the top if it covers the box you're typing in.") {
+                        Picker("", selection: binding(\.pillPosition)) {
+                            ForEach(PillPosition.allCases, id: \.self) { Text($0.label).tag($0) }
+                        }.labelsHidden().frame(width: 220)
                     }
                 }
             }
@@ -1317,7 +1323,7 @@ struct PillStyleCard: View {
                 // An overlay doesn't size its parent, so a wide pill can't stretch the card.
                 RoundedRectangle(cornerRadius: 12).fill(Theme.backdrop)
                     .frame(maxWidth: .infinity).frame(height: 120)
-                    .overlay(PillView(style: style, state: sample).scaleEffect(style == .camera ? 0.62 : 0.85))
+                    .overlay(PillView(style: style, state: sample).scaleEffect(0.85))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 HStack(spacing: 6) {
                     Text(style.label).font(.system(size: 13, weight: .semibold))
@@ -1339,8 +1345,8 @@ struct PillStyleCard: View {
     }
 
     private var sample: PillState {
-        PillState(phase: .listening, level: 0.55, label: style == .compact || style == .dot ? nil : "Let's meet at four tomorrow",
-                  mouth: nil, watchingLips: true, faceVisible: true, silent: false, warned: false,
+        PillState(phase: .listening, level: 0.55, label: [.compact, .dot, .cameraOnly].contains(style) ? nil : "Let's meet at four tomorrow",
+                  mouth: PillSnapshots.sampleMouth(), watchingLips: true, faceVisible: true, silent: false, warned: false,
                   handsFree: false, keyLabel: keyLabel)
     }
 }

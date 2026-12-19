@@ -250,6 +250,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var screenContext = true
     public var showPreview = true
     public var pillStyle: PillStyle = .classic
+    public var pillPosition: PillPosition = .bottom
     /// Notice when you fix a word SilentType typed and learn the right spelling.
     public var learnCorrections = true
     /// Ask before adding a learned spelling to Vocabulary (off adds it straight away).
@@ -308,6 +309,7 @@ public struct Settings: Codable, Equatable, Sendable {
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
         pillStyle = v(.pillStyle, d.pillStyle)
+        pillPosition = v(.pillPosition, d.pillPosition)
         learnCorrections = v(.learnCorrections, d.learnCorrections)
         askBeforeLearning = v(.askBeforeLearning, d.askBeforeLearning)
         cleanup = v(.cleanup, d.cleanup)
@@ -362,6 +364,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
         case "mediaAction": guard let x = pick(MediaAction.self) else { return bad(MediaAction.self) }; mediaAction = x
         case "pillStyle": guard let x = pick(PillStyle.self) else { return bad(PillStyle.self) }; pillStyle = x
+        case "pillPosition": guard let x = pick(PillPosition.self) else { return bad(PillPosition.self) }; pillPosition = x
         case "defaultPrompt":
             if value.isEmpty || value == "none" { defaultPrompt = nil; break }
             guard let p = prompts.first(where: { $0.id == value || $0.name.lowercased() == value.lowercased() }) else {
@@ -409,5 +412,5 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
-                                      "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "defaultPrompt"]
+                                      "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]
 }
