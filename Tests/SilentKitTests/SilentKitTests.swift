@@ -204,3 +204,28 @@ final class WordDiffTests: XCTestCase {
         XCTAssertEqual(WordDiff.compare("Hello there", "hello there."), [.same("hello there.")])
     }
 }
+
+final class CorrectionsTests: XCTestCase {
+    func testFindsRespelledName() {
+        let pasted = "Send it to pria tomorrow."
+        let found = Corrections.find(pasted: pasted, fieldAfterPaste: "Hi. " + pasted, fieldNow: "Hi. Send it to Priya tomorrow.")
+        XCTAssertEqual(found?.from, "pria")
+        XCTAssertEqual(found?.to, "Priya")
+        XCTAssertEqual(found?.corrected, "Send it to Priya tomorrow.")
+    }
+
+    func testIgnoresTypingAfterTheDictation() {
+        let pasted = "Meet at four."
+        XCTAssertNil(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: pasted + " Bring the slides."))
+    }
+
+    func testIgnoresRewrites() {
+        let pasted = "Let's meet on Monday."
+        XCTAssertNil(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Let's meet on the weekend."))
+    }
+
+    func testCapitalisationCounts() {
+        let pasted = "Push it to github."
+        XCTAssertEqual(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Push it to GitHub.")?.to, "GitHub")
+    }
+}

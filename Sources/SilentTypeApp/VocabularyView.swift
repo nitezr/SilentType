@@ -20,6 +20,8 @@ struct VocabularyView: View {
     @State private var importText = ""
     @State private var importResult: String?
     @State private var filter = ""
+    @State private var learn = SilentKit.Settings.load().learnCorrections
+    @State private var ask = SilentKit.Settings.load().askBeforeLearning
     private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -53,6 +55,21 @@ struct VocabularyView: View {
                 .help("Paste many words at once, or import and export your words and fixes as JSON")
             }
             .controlSize(.regular)
+
+            Card {
+                OptionRow(title: "Learn from my corrections",
+                          help: "When you respell a word SilentType just typed (pria → Priya), it notices and adds the fix here. It reads only the field it typed into, for about 40 seconds, never password fields or private apps.") {
+                    Toggle("", isOn: $learn).labelsHidden().toggleStyle(.switch)
+                        .onChange(of: learn) { _, v in saveSetting { $0.learnCorrections = v } }
+                }
+                if learn {
+                    Divider()
+                    OptionRow(title: "Ask before adding", help: "Shows “Remember ‘Priya’?” with Add and Not now. Turn off to add fixes straight away.") {
+                        Toggle("", isOn: $ask).labelsHidden().toggleStyle(.switch)
+                            .onChange(of: ask) { _, v in saveSetting { $0.askBeforeLearning = v } }
+                    }
+                }
+            }
 
             if tab == .words { wordsTab } else { fixesTab }
 
@@ -198,6 +215,12 @@ struct VocabularyView: View {
 
     /// Imports the same format and merges it in (duplicates are skipped). A plain JSON array of
     /// words also works.
+    private func saveSetting(_ change: (inout SilentKit.Settings) -> Void) {
+        var s = SilentKit.Settings.load()
+        change(&s)
+        try? s.save()
+    }
+
     private func importJSON() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]

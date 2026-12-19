@@ -53,6 +53,7 @@ final class DictationEngine: ObservableObject {
     let headMotion = HeadMotion()
     private let speech = SpeechEngine()
     private let hotkey = Hotkey()
+    private let corrections = CorrectionWatcher()
     private var reader: LipReader?
     private var clip = ClipBuilder()
     private var recording = false
@@ -73,6 +74,7 @@ final class DictationEngine: ObservableObject {
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
         hotkey.onPress = { [weak self] in self?.keyDown() }
         hotkey.onRelease = { [weak self] held in self?.keyUp(heldFor: held) }
+        corrections.onLearn = { [weak self] found in self?.learnCorrection(found) }
         hotkey.onCancel = { [weak self] in self?.heldCancel() }
         hotkey.onEscape = { [weak self] in self?.cancel() }
         hotkey.onRepaste = { [weak self] in self?.repaste() }
@@ -255,6 +257,7 @@ final class DictationEngine: ObservableObject {
 
     private func begin() {
         guard phase == .idle || isFinished else { return }
+        corrections.stop()
         resetWork?.cancel()
         let mode = settings.inputMode
         if mode != .silent {
@@ -429,7 +432,10 @@ final class DictationEngine: ObservableObject {
             record.fellBack = cleaned.fellBack
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
-            if pasted { show(.typed(text)) }
+            if pasted {
+                show(.typed(text))
+                if style != .verbatim { corrections.watch(pasted: text, settings: settings) }
+            }
         }
     }
 
@@ -449,6 +455,18 @@ final class DictationEngine: ObservableObject {
     }
 
     /// Fix the last dictation: retype nothing, but remember the right text and learn from it.
+    /// You respelled a word SilentType typed: remember the spelling, and fix the saved dictation
+    /// and its lip clip label so lip learning learns the right word too.
+    func learnCorrection(_ found: Corrections.Found) {
+        var vocabulary = Vocabulary.load()
+        if vocabulary.add(replacements: [.init(heard: found.from.lowercased(), write: found.to)]) > 0 { try? vocabulary.save() }
+        guard var record = last else { return }
+        record.text = found.corrected
+        last = record
+        History.correct(date: record.date, to: found.corrected)
+        if let id = record.clipID { ClipStore.relabel(id, to: found.corrected) }
+    }
+
     func correctLast(to text: String) {
         guard var record = last, !text.isEmpty else { return }
         record.text = text

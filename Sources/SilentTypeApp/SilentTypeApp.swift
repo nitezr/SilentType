@@ -157,6 +157,10 @@ enum PillSnapshots {
         save(DictationCompare(d: d, close: {}, delete: {}).background(Color(nsColor: .windowBackgroundColor)),
              dir.appendingPathComponent("history-compare.png"))
 
+        let found = Corrections.Found(from: "pria", to: "Priya", corrected: "Send it to Priya tomorrow.")
+        save(CorrectionCard(found: found, learned: false, add: {}, dismiss: {}).padding(20).background(Theme.backdrop),
+             dir.appendingPathComponent("correction-prompt.png"))
+
         let engine = DictationEngine()
         save(LearningPage(engine: engine).padding(24).frame(width: 760).background(Color(nsColor: .windowBackgroundColor)),
              dir.appendingPathComponent("lip-learning.png"))
