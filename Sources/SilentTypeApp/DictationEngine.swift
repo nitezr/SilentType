@@ -392,7 +392,8 @@ final class DictationEngine: ObservableObject {
                 let text = (try? await speech.transcribe(samples)) ?? ""
                 if !text.isEmpty { raw.append(text) }
             }
-            if mode != .voice, let reader, let lipClip {
+            // In Voice mode, if no speech was heard (you mouthed the words), read your lips instead.
+            if mode != .voice || raw.isEmpty, let reader, let lipClip {
                 let guesses = await Task.detached(priority: .userInitiated) {
                     ((try? reader.read(lipClip)) ?? []).map(\.text).filter { !$0.isEmpty }
                 }.value
@@ -401,7 +402,8 @@ final class DictationEngine: ObservableObject {
             }
             guard !raw.isEmpty else {
                 show(.problem(mode == .silent ? "I couldn't make out any words. Try moving your lips a little more."
-                                              : "I didn't hear anything. Check your microphone."))
+                              : reader == nil ? "I didn't hear anything. To dictate without sound, download the lip model in Models."
+                                              : "I didn't hear anything, and couldn't read your lips. Face the camera in good light."))
                 return
             }
             let speechSeconds = Date().timeIntervalSince(speechStart)
