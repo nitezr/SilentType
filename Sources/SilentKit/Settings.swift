@@ -250,6 +250,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var screenContext = true
     public var showPreview = true
     public var pillStyle: PillStyle = .classic
+    /// Notice when you fix a word SilentType typed and learn the right spelling.
+    public var learnCorrections = true
+    /// Ask before adding a learned spelling to Vocabulary (off adds it straight away).
+    public var askBeforeLearning = true
     public var cleanup: CleanupEngine = .appleIntelligence
     public var ollamaModel = "qwen3:4b-instruct"
     public var ollamaURL = "http://127.0.0.1:11434"
@@ -304,6 +308,8 @@ public struct Settings: Codable, Equatable, Sendable {
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
         pillStyle = v(.pillStyle, d.pillStyle)
+        learnCorrections = v(.learnCorrections, d.learnCorrections)
+        askBeforeLearning = v(.askBeforeLearning, d.askBeforeLearning)
         cleanup = v(.cleanup, d.cleanup)
         openAIModel = v(.openAIModel, d.openAIModel)
         anthropicModel = v(.anthropicModel, d.anthropicModel)
@@ -379,7 +385,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers":
+        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
@@ -390,6 +396,8 @@ public struct Settings: Codable, Equatable, Sendable {
             case "playSounds": playSounds = b
             case "liveDraft": liveDraft = b
             case "removeFillers": removeFillers = b
+            case "learnCorrections": learnCorrections = b
+            case "askBeforeLearning": askBeforeLearning = b
             default: launchAtLogin = b
             }
         default:
@@ -401,5 +409,5 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
-                                      "removeFillers", "mediaAction", "pillStyle", "defaultPrompt"]
+                                      "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "defaultPrompt"]
 }
