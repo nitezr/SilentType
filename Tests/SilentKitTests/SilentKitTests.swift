@@ -56,6 +56,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(s.voiceModel, "apple-speech")
         XCTAssertEqual(s.dictationKey, .rightOption)
     }
+
+    func testKeyModeDefaultsToBothAndCanBeSet() throws {
+        // Older files stored shortcutMode "hold" while both always worked: they keep both.
+        var s = try JSONDecoder().decode(Settings.self, from: Data(#"{"shortcutMode":"hold"}"#.utf8))
+        XCTAssertEqual(s.keyMode, .both)
+        XCTAssertNil(s.set("keyMode", to: "tap"))
+        XCTAssertEqual(s.keyMode, .tap)
+        XCTAssertNotNil(s.set("keyMode", to: "press"))
+    }
 }
 
 final class CleanupTests: XCTestCase {

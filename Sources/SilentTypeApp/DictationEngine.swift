@@ -62,8 +62,6 @@ final class DictationEngine: ObservableObject {
     /// This dictation was started with the no-cleanup shortcut.
     private var rawSession = false
     static let tapThreshold: TimeInterval = 0.4
-    /// Shown wherever the app explains the shortcut.
-    static func shortcutHint(_ key: String) -> String { "Hold \(key) while you talk, or tap it to start and tap again to stop." }
     private var startedAt = Date()
     private var snapshot: ScreenSnapshot?
     private var cameraOn = false
@@ -268,8 +266,9 @@ final class DictationEngine: ObservableObject {
 
     // MARK: Flow
 
-    /// Hold and tap both always work: hold the key while you talk and let go to finish, or tap
-    /// it once to start hands-free and tap again to finish.
+    /// Settings › Shortcuts › Key works as: with Hold or tap (the default), hold the key while
+    /// you talk and let go to finish, or tap it once to start hands-free and tap again to finish.
+    /// Hold to talk always finishes on release; Tap always keeps listening until the next press.
     private func keyDown() {
         if recording && handsFree {
             handsFree = false
@@ -293,6 +292,11 @@ final class DictationEngine: ObservableObject {
 
     private func keyUp(heldFor held: TimeInterval) {
         guard recording, !handsFree else { return }
+        switch settings.keyMode {
+        case .hold: finish(); return
+        case .tap: handsFree = true; return   // set on release, so ⇧A-style shortcuts still cancel
+        case .both: break
+        }
         if held < Self.tapThreshold {
             handsFree = true      // a quick tap: keep listening until the next tap
         } else {
