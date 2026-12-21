@@ -77,6 +77,9 @@ def load_clips():
         gray = f[:-5] + ".gray"
         if not os.path.exists(gray) or meta.get("silent"):
             continue
+        # The lip model reads English only; clips in other languages are kept for later.
+        if not (meta.get("language") or "en").lower().startswith("en"):
+            continue
         a = np.frombuffer(open(gray, "rb").read(), np.uint8).reshape(-1, 96, 96)
         a = a[:, 4:92, 4:92][:, :, ::-1].astype(np.float32) / 255  # centre crop, unmirror
         x = torch.from_numpy(((a - MEAN) / STD).copy()).unsqueeze(1)  # T,1,88,88

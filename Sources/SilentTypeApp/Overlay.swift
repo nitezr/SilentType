@@ -62,6 +62,7 @@ struct OverlayView: View {
         case .listening:
             if silent { label = "Mouth your words…" }
             else if !engine.draft.isEmpty { label = engine.draft }
+            else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if engine.handsFree { label = "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" }
         case .typed(let text): label = engine.cleanupNote ?? text
         case .problem(let why): label = why

@@ -54,9 +54,12 @@ public struct CleanupRequest: Sendable {
     public var extra: String?
     /// True when the person wants filler words kept.
     public var keepFillers: Bool
+    /// The language that was dictated (BCP-47). nil means English.
+    public var language: String?
 
     public init(source: Source, candidates: [String], words: [String], style: AppStyle = .standard, screen: ScreenSnapshot? = nil,
-                extra: String? = nil, keepFillers: Bool = false) {
+                extra: String? = nil, keepFillers: Bool = false, language: String? = nil) {
+        self.language = language
         self.source = source
         self.candidates = candidates
         self.words = words
@@ -93,6 +96,7 @@ public enum CleanupPrompt {
     public static func system(_ r: CleanupRequest) -> String {
         var s = (r.source == .speech ? speechSystem : lipsSystem) + "\n\n" + r.style.instruction
         if r.keepFillers && r.source == .speech { s += "\nKeep filler words such as um and uh exactly where they were said." }
+        if let note = Languages.cleanupNote(r.language) { s += "\n" + note }
         if let extra = r.extra?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
             s += "\n\nThe person also asks: \(extra)\nStill reply with the finished text only."
         }

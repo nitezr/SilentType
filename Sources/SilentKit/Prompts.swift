@@ -9,13 +9,20 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
     public var engine: CleanupEngine?
     /// Model for that AI. nil or empty uses its default.
     public var model: String?
+    /// The language you dictate in with this prompt. nil follows the app, then your main language.
+    public var language: String?
+    /// Starts a dictation with this prompt from anywhere. Press once to start, again to finish.
+    public var shortcut: KeyCombo?
 
-    public init(id: String = UUID().uuidString, name: String, instruction: String, engine: CleanupEngine? = nil, model: String? = nil) {
+    public init(id: String = UUID().uuidString, name: String, instruction: String, engine: CleanupEngine? = nil, model: String? = nil,
+                language: String? = nil, shortcut: KeyCombo? = nil) {
         self.id = id
         self.name = name
         self.instruction = instruction
         self.engine = engine
         self.model = model
+        self.language = language
+        self.shortcut = shortcut
     }
 
     /// Settings with this prompt's AI and model swapped in.

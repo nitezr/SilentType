@@ -17,8 +17,12 @@ final class Hotkey {
     /// The dictate-without-cleanup shortcut.
     var onRaw: (() -> Void)?
 
+    /// Other press-to-start shortcuts (second language, prompts), reported by id.
+    var onCombo: ((String) -> Void)?
+
     var pasteLast: KeyCombo?
     var raw: KeyCombo?
+    var combos: [String: KeyCombo] = [:]
     /// True while the user records a new shortcut in Settings, so keys aren't acted on.
     var suspended = false
 
@@ -105,6 +109,10 @@ final class Hotkey {
             }
             if !repeated, let c = raw, Self.matches(c, code, event.flags) {
                 DispatchQueue.main.async { self.onRaw?() }
+                return
+            }
+            if !repeated, let id = combos.first(where: { Self.matches($0.value, code, event.flags) })?.key {
+                DispatchQueue.main.async { self.onCombo?(id) }
                 return
             }
             guard held else { return }
