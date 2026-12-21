@@ -96,6 +96,9 @@ struct MainWindow: View {
         }
         .tint(Theme.violet)
         .frame(minWidth: 860, minHeight: 600)
+        .onReceive(NotificationCenter.default.publisher(for: .openMainPage)) { note in
+            if let raw = note.object as? String, let p = Page(rawValue: raw) { page = p }
+        }
     }
 }
 

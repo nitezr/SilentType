@@ -33,11 +33,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var watchers: Set<AnyCancellable> = []
     private var settingsWatch: Timer?
 
-    enum Screen { case welcome, main }
+    /// `.settings` opens the main window on its Settings page.
+    enum Screen { case welcome, main, settings }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LlamaRunner.install()
         overlay = Overlay(engine: engine)
+        setUpMainMenu()
         setUpStatusItem()
         engine.activate()
 
@@ -60,8 +62,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !forceMain && (forceWelcome || !engine.settings.finishedWelcome || !Permission.allGranted) { show(.welcome) } else { show(.main) }
     }
 
+    /// Opening SilentType again (Finder, Spotlight, Launchpad, `open -a`) while it is running
+    /// brings up the main window. Without this the app looked dead whenever the menu bar icon
+    /// was hidden, e.g. behind the notch.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { show(.main) }
+        return true
+    }
+
+    /// A menu bar app has no menu of its own, so ⌘, (Settings), ⌘W, ⌘Q and the edit keys
+    /// (⌘C, ⌘V, ⌘A, ⌘Z in text fields) did nothing. This main menu is active whenever one of
+    /// our windows is in front.
+    private func setUpMainMenu() {
+        let main = NSMenu()
+
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "SilentType")
+        appMenu.addItem(withTitle: "About SilentType", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        settings.target = self
+        appMenu.addItem(settings)
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide SilentType", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit SilentType", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+
+        let windowItem = NSMenuItem()
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowItem.submenu = window
+        main.addItem(windowItem)
+        NSApp.windowsMenu = window
+
+        NSApp.mainMenu = main
+    }
+
+    @objc private func openSettings() { show(.settings) }
+
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        // A fixed autosave name keeps the icon's place, and isVisible brings it back if it was
+        // dragged out of the menu bar.
+        statusItem.autosaveName = "SilentTypeStatusItem"
+        statusItem.isVisible = true
         statusItem.button?.image = MenuBarIcon.image(active: false)
         statusItem.button?.toolTip = "SilentType"
         statusItem.button?.target = self
@@ -91,6 +151,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opens (or brings forward) one of the app's windows.
     func show(_ screen: Screen) {
         NSApp.activate(ignoringOtherApps: true)
+        if screen == .settings {
+            show(.main)
+            // On the next turn of the run loop, so a just-created window is listening.
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .openMainPage, object: MainWindow.Page.settings.rawValue)
+            }
+            return
+        }
         if let window = windows[screen] {
             window.makeKeyAndOrderFront(nil)
             return
@@ -101,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window = makeWindow(WelcomeView(engine: engine, done: { [weak self] in
                 self?.windows[.welcome]?.close()
             }), title: "Welcome to SilentType", hideTitle: true)
+        case .settings:
+            return
         case .main:
             window = makeWindow(MainWindow(engine: engine), title: "SilentType", hideTitle: false)
             window.styleMask.insert(.resizable)
@@ -131,6 +201,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+
+extension Notification.Name {
+    /// Asks the main window to switch pages; `object` is a `MainWindow.Page` raw value.
+    static let openMainPage = Notification.Name("SilentTypeOpenMainPage")
+}
 
 /// Development aid: draws every pill style to PNGs (`SILENTTYPE_RENDER_PILLS=<folder>`), then quits.
 @MainActor
