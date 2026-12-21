@@ -235,6 +235,9 @@ struct HomePage: View {
     private var shortcutLine: String {
         var parts: [String] = []
         if let raw = engine.settings.rawShortcut { parts.append("\(raw.label) dictates without cleanup") }
+        if let second = engine.settings.secondLanguage, let c = engine.settings.secondLanguageShortcut {
+            parts.append("\(c.label) dictates in \(Languages.name(second))")
+        }
         if let p = engine.settings.pasteLastShortcut { parts.append("\(p.label) pastes the last dictation again") }
         parts.append("Esc cancels")
         return parts.joined(separator: " · ")
@@ -587,7 +590,7 @@ struct WritingPage: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app.")
+                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own.")
                     Spacer()
                     Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
                 }
@@ -603,8 +606,12 @@ struct WritingPage: View {
                                         Text(e.label.components(separatedBy: " (").first! + ((preset.model ?? "").isEmpty ? "" : " \u{00B7} \(preset.model!)"))
                                             .font(.caption2.weight(.medium)).foregroundStyle(.tint)
                                     }
+                                    if let l = preset.language, engine.settings.languages.contains(l) {
+                                        Text("In \(Languages.name(l))").font(.caption2.weight(.medium)).foregroundStyle(.tint)
+                                    }
                                 }
                                 Spacer(minLength: 12)
+                                if let c = preset.shortcut { Keycap(text: c.label).help("Press to dictate with this prompt") }
                                 Button("Edit") { editing = preset }.controlSize(.small)
                                 Button(role: .destructive) { delete(preset) } label: { Image(systemName: "trash") }
                                     .controlSize(.small).help("Delete this prompt")
@@ -705,6 +712,7 @@ struct SettingsPage: View {
     private var generalTab: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             PasteBlockedBanner()
+            LanguagesSection(engine: engine)
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Startup", detail: "How SilentType starts.")
                 Card(rows: true) {
@@ -743,9 +751,22 @@ struct SettingsPage: View {
                     Divider()
                     OptionRow(title: "Dictate without cleanup", help: "Press once to start, again to finish. Types exactly what you said, with no AI.") {
                         ShortcutRecorder(engine: engine, name: "dictate without cleanup", value: engine.settings.rawShortcut,
-                                         others: ["paste last": engine.settings.pasteLastShortcut]) { v in engine.update { $0.rawShortcut = v } }
+                                         others: others(except: "dictate without cleanup")) { v in engine.update { $0.rawShortcut = v } }
+                    }
+                    if let second = engine.settings.secondLanguage {
+                        Divider()
+                        let name = "dictate in \(Languages.name(second))"
+                        OptionRow(title: "Dictate in \(Languages.name(second))", help: "Press once to start, again to finish. Listens in \(Languages.name(second)) in any app. The dictation key keeps using each app's language.") {
+                            ShortcutRecorder(engine: engine, name: name, value: engine.settings.secondLanguageShortcut,
+                                             others: others(except: name)) { v in engine.update { $0.secondLanguageShortcut = v } }
+                        }
                     }
                 }
+                let promptKeys = engine.settings.prompts.filter { $0.shortcut != nil }
+                Text(promptKeys.isEmpty
+                     ? "AI prompts can have their own shortcut and language too. Set them in Writing style \u{203A} AI prompts."
+                     : "Prompt shortcuts: " + promptKeys.map { "\($0.shortcut!.label) \($0.name)" }.joined(separator: " \u{00B7} ") + ". Change them in Writing style \u{203A} AI prompts.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 8) {
@@ -753,7 +774,7 @@ struct SettingsPage: View {
                 Card(rows: true) {
                     OptionRow(title: "Paste last dictation", help: "Types your last dictation again, for when it landed in the wrong place.") {
                         ShortcutRecorder(engine: engine, name: "paste last", value: engine.settings.pasteLastShortcut,
-                                         others: ["dictate without cleanup": engine.settings.rawShortcut]) { v in engine.update { $0.pasteLastShortcut = v } }
+                                         others: others(except: "paste last")) { v in engine.update { $0.pasteLastShortcut = v } }
                     }
                     Divider()
                     OptionRow(title: "Cancel", help: "Stops listening and types nothing.") { Keycap(text: "Esc") }
@@ -881,6 +902,11 @@ struct SettingsPage: View {
                 }
             }
         }
+    }
+
+    /// Every other SilentType shortcut, to check a new one for clashes.
+    private func others(except name: String) -> [String: KeyCombo?] {
+        engine.settings.namedShortcuts.filter { $0.key != name }
     }
 
     private func binding<T>(_ path: WritableKeyPath<SilentKit.Settings, T>) -> Binding<T> {
@@ -1147,6 +1173,8 @@ struct PromptEditor: View {
     @State private var instruction: String
     @State private var engine: CleanupEngine?
     @State private var model: String
+    @State private var language: String?
+    @State private var shortcut: KeyCombo?
     @State private var ollamaModels: [String] = []
     private let id: String
     private let settings: SilentKit.Settings
@@ -1162,6 +1190,8 @@ struct PromptEditor: View {
         _instruction = State(initialValue: preset.instruction)
         _engine = State(initialValue: preset.engine)
         _model = State(initialValue: preset.model ?? "")
+        _language = State(initialValue: preset.language.flatMap { settings.languages.contains($0) ? $0 : nil })
+        _shortcut = State(initialValue: preset.shortcut)
         id = preset.id
         self.settings = settings
         self.onSave = onSave
@@ -1202,6 +1232,27 @@ struct PromptEditor: View {
             Divider()
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                if let dictation {
+                    GridRow {
+                        Text("Shortcut").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
+                        HStack {
+                            ShortcutRecorder(engine: dictation, name: "\u{201C}\(name)\u{201D} prompt", value: shortcut,
+                                             others: settings.namedShortcuts.filter { $0.key != "\u{201C}\(name)\u{201D} prompt" }) { shortcut = $0 }
+                            Spacer()
+                        }
+                    }
+                }
+                if settings.languages.count > 1 {
+                    GridRow {
+                        Text("Language").font(.callout.weight(.medium))
+                        Picker("", selection: $language) {
+                            Text("Same as the app").tag(String?.none)
+                            Divider()
+                            ForEach(settings.languages, id: \.self) { Text(Languages.name($0)).tag(String?.some($0)) }
+                        }
+                        .labelsHidden()
+                    }
+                }
                 GridRow {
                     Text("AI").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
                     Picker("", selection: $engine) {
@@ -1238,6 +1289,12 @@ struct PromptEditor: View {
                 Text(engine.explanation + (engine == .openAI || engine == .anthropic ? " One key per service, shared by every prompt." : ""))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if dictation != nil {
+                Text("With a shortcut, press it once to start and again to finish: SilentType listens"
+                     + (language.map { " in \(Languages.name($0))" } ?? "")
+                     + " and runs this prompt, in any app.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
 
             HStack {
                 Spacer()
@@ -1245,7 +1302,8 @@ struct PromptEditor: View {
                 Button("Save") {
                     onSave(PromptPreset(id: id, name: name.trimmingCharacters(in: .whitespaces),
                                         instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        engine: engine, model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model))
+                                        engine: engine, model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model,
+                                        language: language, shortcut: shortcut))
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

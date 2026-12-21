@@ -24,9 +24,25 @@ actor SpeechEngine {
     /// The model actually running (may be Apple's when the chosen Parakeet isn't downloaded).
     private(set) var activeModel: String?
     private var vocabulary: [String] = []
+    /// Your main language: Apple's speech (when it's the active engine) is set up for it.
+    private var mainLanguage = Languages.english
+    /// Apple speech set up for your other language, when the chosen model doesn't cover it.
+    private var otherApple: [String: AnyObject] = [:]
 
-    func prepare(model id: String) async {
-        if loadedModel == id, state == .ready { return }
+    /// Which engine hears a language.
+    enum Route: Equatable {
+        /// The chosen voice model (its catalog id).
+        case model(String)
+        /// Apple's speech built into macOS.
+        case apple
+        /// Nothing on this Mac can recognise it.
+        case unavailable
+    }
+
+    func prepare(model id: String, language: String = Languages.english) async {
+        if loadedModel == id, mainLanguage == language, state == .ready { return }
+        if mainLanguage != language { otherApple = [:] }
+        mainLanguage = language
         state = .loading
         if id == NemotronModel.id, NemotronModel.isOnThisMac {
             do {
@@ -74,7 +90,7 @@ actor SpeechEngine {
             return
         }
         do {
-            let apple = AppleSpeech()
+            let apple = AppleSpeech(language: language)
             try await apple.prepare()
             await apple.setVocabulary(vocabulary)
             self.apple = apple
@@ -95,15 +111,50 @@ actor SpeechEngine {
     }
 
     private func applyVocabulary() async {
-        if #available(macOS 26, *) { await appleSpeech?.setVocabulary(vocabulary) }
+        if #available(macOS 26, *) {
+            await appleSpeech?.setVocabulary(vocabulary)
+            for case let a as AppleSpeech in otherApple.values { await a.setVocabulary(vocabulary) }
+        }
         if let nemotron { await nemotron.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) }) }
         guard let manager, loadedModel == "parakeet-tdt-v3" else { return }
         await manager.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) })
     }
 
-    /// 16 kHz mono samples in, text out.
-    func transcribe(_ samples: [Float]) async throws -> String {
+    /// The engine that would hear this language right now.
+    func route(for language: String) async -> Route {
+        if let model = activeModel, model != "apple-speech", Languages.voiceModel(model, covers: language) == true { return .model(model) }
+        if #available(macOS 26, *), await AppleSpeech.supports(language) { return .apple }
+        return .unavailable
+    }
+
+    /// Gets a language ready ahead of the first dictation in it. When Apple's speech will hear it
+    /// and its model isn't on this Mac yet, macOS fetches it now. Only called after you pick a language.
+    func warm(language: String) async {
+        guard await route(for: language) == .apple, language != mainLanguage || activeModel != "apple-speech" else { return }
+        if #available(macOS 26, *) { _ = try? await otherAppleSpeech(language) }
+    }
+
+    @available(macOS 26, *)
+    private func otherAppleSpeech(_ language: String) async throws -> AppleSpeech {
+        if let a = otherApple[language] as? AppleSpeech { return a }
+        let a = AppleSpeech(language: language)
+        try await a.prepare()
+        await a.setVocabulary(vocabulary)
+        otherApple[language] = a
+        return a
+    }
+
+    /// 16 kHz mono samples in, text out, in the given language (your main language when nil).
+    func transcribe(_ samples: [Float], language: String? = nil) async throws -> String {
         guard samples.count >= 16_000 / 4 else { return "" }
+        let language = language ?? mainLanguage
+        let modelCovers = activeModel.map { $0 != "apple-speech" && Languages.voiceModel($0, covers: language) == true } ?? false
+        if !modelCovers, language != mainLanguage || manager != nil || nemotron != nil {
+            // The chosen model doesn't speak this language: Apple's speech hears it instead.
+            guard #available(macOS 26, *) else { throw SpeechError.language(Languages.name(language)) }
+            guard await AppleSpeech.supports(language) else { throw SpeechError.language(Languages.name(language)) }
+            return try await otherAppleSpeech(language).transcribe(samples)
+        }
         if #available(macOS 26, *), let apple = appleSpeech { return try await apple.transcribe(samples) }
         if let nemotron {
             await nemotron.reset()
@@ -121,7 +172,13 @@ actor SpeechEngine {
 
 enum SpeechError: LocalizedError {
     case notReady
-    var errorDescription: String? { "The speech model is still loading." }
+    case language(String)
+    var errorDescription: String? {
+        switch self {
+        case .notReady: return "The speech model is still loading."
+        case .language(let name): return "Nothing on this Mac can recognise \(name) yet. Pick a voice model that covers it on the Models page."
+        }
+    }
 }
 
 /// NVIDIA Nemotron 3.5 streaming multilingual ASR (Core ML build by FluidInference, OpenMDW-1.1).

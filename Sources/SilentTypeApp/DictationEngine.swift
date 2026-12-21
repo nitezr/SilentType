@@ -59,8 +59,20 @@ final class DictationEngine: ObservableObject {
     private var recording = false
     /// True after a quick tap: keep listening until the key is tapped again.
     @Published private(set) var handsFree = false
-    /// This dictation was started with the no-cleanup shortcut.
-    private var rawSession = false
+    /// How the current dictation was started: the dictation key, or a shortcut that picks
+    /// no cleanup, a prompt, or a language.
+    private struct Session {
+        var raw = false
+        var prompt: PromptPreset?
+        var language: String?
+        /// Started by a press-to-start, press-to-finish shortcut rather than the dictation key.
+        var shortcut = false
+    }
+    private var session = Session()
+    /// The language the current (or last) dictation listens in.
+    @Published private(set) var activeLanguage = Languages.english
+    /// Which engine hears each of your languages, for Settings ("Parakeet Ultra", "Apple speech").
+    @Published private(set) var languageRoutes: [String: SpeechEngine.Route] = [:]
     static let tapThreshold: TimeInterval = 0.4
     private var startedAt = Date()
     private var snapshot: ScreenSnapshot?
@@ -76,7 +88,8 @@ final class DictationEngine: ObservableObject {
         hotkey.onCancel = { [weak self] in self?.heldCancel() }
         hotkey.onEscape = { [weak self] in self?.cancel() }
         hotkey.onRepaste = { [weak self] in self?.repaste() }
-        hotkey.onRaw = { [weak self] in self?.rawToggle() }
+        hotkey.onRaw = { [weak self] in self?.shortcutToggle(Session(raw: true, shortcut: true)) }
+        hotkey.onCombo = { [weak self] id in self?.combo(id) }
         loadSpeech()
         loadLipModel()
     }
@@ -93,6 +106,10 @@ final class DictationEngine: ObservableObject {
         hotkey.keyCode = settings.dictationKeyCode.map(Int64.init)
         hotkey.pasteLast = settings.pasteLastShortcut
         hotkey.raw = settings.rawShortcut
+        var combos: [String: KeyCombo] = [:]
+        if settings.secondLanguage != nil, let c = settings.secondLanguageShortcut { combos["language2"] = c }
+        for p in settings.prompts { if let c = p.shortcut { combos["prompt:" + p.id] = c } }
+        hotkey.combos = combos
     }
 
     var speechReady: Bool { speechState == .ready }
@@ -107,12 +124,14 @@ final class DictationEngine: ObservableObject {
 
     func update(_ change: (inout SilentKit.Settings) -> Void) {
         let oldModel = settings.voiceModel
+        let oldLanguages = settings.languages
         let oldLogin = settings.launchAtLogin
         change(&settings)
         try? settings.save()
         if settings.launchAtLogin != oldLogin { LoginItem.apply(settings.launchAtLogin) }
         applyShortcuts()
-        if settings.voiceModel != oldModel { loadSpeech() }
+        if settings.voiceModel != oldModel || settings.languages.first != oldLanguages.first { loadSpeech() }
+        else if settings.languages != oldLanguages { refreshLanguages(warm: true) }
     }
 
     /// Re-reads settings written by the `silenttype` command or an AI agent.
@@ -120,15 +139,18 @@ final class DictationEngine: ObservableObject {
         let fresh = SilentKit.Settings.load()
         guard fresh != settings else { return }
         let oldModel = settings.voiceModel
+        let oldLanguages = settings.languages
         settings = fresh
         applyShortcuts()
-        if fresh.voiceModel != oldModel { loadSpeech() }
+        if fresh.voiceModel != oldModel || fresh.languages.first != oldLanguages.first { loadSpeech() }
+        else if fresh.languages != oldLanguages { refreshLanguages(warm: true) }
     }
 
     // MARK: Models
 
     func loadSpeech() {
         let id = settings.voiceModel
+        let language = settings.primaryLanguage
         speechState = .downloading
         Task {
             let watcher = Task { @MainActor in
@@ -137,10 +159,34 @@ final class DictationEngine: ObservableObject {
                     try? await Task.sleep(nanoseconds: 300_000_000)
                 }
             }
-            await speech.prepare(model: id)
+            await speech.prepare(model: id, language: language)
             watcher.cancel()
             speechState = await speech.state
             await speech.setVocabulary(Vocabulary.load().allTerms)
+            refreshLanguages(warm: true)
+        }
+    }
+
+    /// Works out which engine hears each language you picked. With `warm`, also gets a language
+    /// ready that Apple's speech will hear (macOS fetches its model once if it's missing).
+    func refreshLanguages(warm: Bool = false) {
+        let languages = settings.languages
+        let speech = self.speech
+        Task {
+            var routes: [String: SpeechEngine.Route] = [:]
+            for l in languages { routes[l] = await speech.route(for: l) }
+            languageRoutes = routes
+            if warm { for l in languages.dropFirst() { await speech.warm(language: l) } }
+        }
+    }
+
+    /// Plain words for which engine hears a language.
+    func routeLabel(_ language: String) -> String? {
+        switch languageRoutes[language] {
+        case .model(let id): return ModelCatalog.voice.first { $0.id == id }?.name ?? id
+        case .apple: return "Apple speech (built into macOS)"
+        case .unavailable: return nil
+        case nil: return "Checking\u{2026}"
         }
     }
 
@@ -275,19 +321,29 @@ final class DictationEngine: ObservableObject {
             finish()
             return
         }
-        rawSession = false
+        session = Session()
         begin()
     }
 
-    /// The dictate-without-cleanup shortcut: press once to start, again to finish.
-    private func rawToggle() {
+    /// A press-to-start, press-to-finish shortcut (no cleanup, a prompt, or your second language).
+    private func shortcutToggle(_ start: Session) {
         if recording {
-            if rawSession { handsFree = false; finish() }
+            if session.shortcut { handsFree = false; finish() }
             return
         }
-        rawSession = true
+        session = start
         begin()
-        if recording { handsFree = true } else { rawSession = false }
+        if recording { handsFree = true } else { session = Session() }
+    }
+
+    private func combo(_ id: String) {
+        if id == "language2", let second = settings.secondLanguage {
+            shortcutToggle(Session(language: second, shortcut: true))
+        } else if id.hasPrefix("prompt:"), let p = settings.prompts.first(where: { "prompt:" + $0.id == id }) {
+            shortcutToggle(Session(prompt: p, shortcut: true))
+        } else if recording && session.shortcut {
+            shortcutToggle(Session())
+        }
     }
 
     private func keyUp(heldFor held: TimeInterval) {
@@ -320,6 +376,11 @@ final class DictationEngine: ObservableObject {
             guard lipModelReady else { show(.problem("The lip model isn't installed yet.")); return }
         }
         snapshot = ScreenContext.capture(settings: settings)
+        activeLanguage = settings.language(for: snapshot?.bundleID, prompt: session.prompt, forced: session.language)
+        if mode == .silent && !Languages.lipsRead(activeLanguage) {
+            show(.problem("Silent mode reads English lips only for now. Switch to Voice to dictate in \(Languages.name(activeLanguage))."))
+            return
+        }
 
         let wantsCamera = mode != .voice || settings.learnLips
         cameraOn = false
@@ -359,13 +420,13 @@ final class DictationEngine: ObservableObject {
     /// that this costs little, and the final text is still made from the whole recording.
     private func startDraft() {
         draftTask?.cancel()
-        let audio = self.audio, speech = self.speech
+        let audio = self.audio, speech = self.speech, language = activeLanguage
         draftTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 900_000_000)
                 guard !Task.isCancelled else { return }
                 let samples = audio.snapshot()
-                guard samples.count > 8_000, let text = try? await speech.transcribe(samples), !Task.isCancelled else { continue }
+                guard samples.count > 8_000, let text = try? await speech.transcribe(samples, language: language), !Task.isCancelled else { continue }
                 await MainActor.run { if self?.recording == true { self?.draft = text } }
             }
         }
@@ -379,7 +440,7 @@ final class DictationEngine: ObservableObject {
 
     private func cancel() {
         handsFree = false
-        rawSession = false
+        session = Session()
         guard recording else { return }
         recording = false
         MediaControl.end()
@@ -393,8 +454,11 @@ final class DictationEngine: ObservableObject {
 
     private func finish() {
         handsFree = false
-        let rawOnly = rawSession
-        rawSession = false
+        let current = session
+        let rawOnly = current.raw
+        let language = activeLanguage
+        let lipsRead = Languages.lipsRead(language)
+        session = Session()
         guard recording else { return }
         recording = false
         MediaControl.end()
@@ -410,7 +474,8 @@ final class DictationEngine: ObservableObject {
         guard Date().timeIntervalSince(startedAt) >= 0.35 else { phase = .idle; return }
 
         let crops = clip
-        let lipClip = cameraOn && crops.crops.count >= 8 ? crops.build() : nil
+        // The lip model reads English only, so other languages keep the clip for learning but don't read it.
+        let lipClip = cameraOn && lipsRead && crops.crops.count >= 8 ? crops.build() : nil
         let stored = settings.learnLips && mode != .silent && cameraOn ? crops.resampledFrames() : nil
         // Share of camera frames where the mouth was found (the camera may run below 30 fps).
         let faceShare = Double(crops.crops.count) / Double(max(1, framesSeen))
@@ -433,9 +498,14 @@ final class DictationEngine: ObservableObject {
                 guard let reader, let lipClip else { return [] }
                 return ((try? reader.read(lipClip)) ?? []).map(\.text).filter { !$0.isEmpty }
             } : nil
+            var speechProblem: String?
             if mode != .silent {
-                let text = (try? await speech.transcribe(samples)) ?? ""
-                if !text.isEmpty { raw.append(text) }
+                do {
+                    let text = try await speech.transcribe(samples, language: language)
+                    if !text.isEmpty { raw.append(text) }
+                } catch SpeechError.language(let name) {
+                    speechProblem = SpeechError.language(name).localizedDescription
+                } catch {}
             }
             if let lipTask {
                 if mode == .silent || raw.isEmpty {
@@ -451,6 +521,7 @@ final class DictationEngine: ObservableObject {
                 }
             }
             guard !raw.isEmpty else {
+                if let speechProblem { show(.problem(speechProblem)); return }
                 show(.problem(mode == .silent ? "I couldn't make out any words. Try moving your lips a little more."
                               : reader == nil ? "I didn't hear anything. To dictate without sound, download the lip model in Models."
                                               : "I didn't hear anything, and couldn't read your lips. Face the camera in good light."))
@@ -460,12 +531,14 @@ final class DictationEngine: ObservableObject {
             phase = .polishing
             let cleanupStart = Date()
             let vocabulary = Vocabulary.load()
-            let style: AppStyle = rawOnly ? .verbatim : OutputRules.style(for: snapshot?.bundleID, settings: settings)
+            var style: AppStyle = rawOnly ? .verbatim : OutputRules.style(for: snapshot?.bundleID, settings: settings)
+            // A prompt picked with its own shortcut always runs, even in apps set to Exactly as said.
+            if current.prompt != nil && style == .verbatim { style = .standard }
             if settings.removeFillers && style != .verbatim { raw = raw.map(Fillers.remove).filter { !$0.isEmpty } }
             if raw.isEmpty { show(.problem("Nothing to type.")); return }
-            let preset = style == .verbatim ? nil : settings.prompt(for: snapshot?.bundleID)
+            let preset = style == .verbatim ? nil : (current.prompt ?? settings.prompt(for: snapshot?.bundleID))
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
-                                         extra: preset?.instruction, keepFillers: !settings.removeFillers)
+                                         extra: preset?.instruction, keepFillers: !settings.removeFillers, language: language)
             let cleaned = await Cleanup.runDetailed(request, settings: preset?.applied(to: settings) ?? settings)
             let cleanupSeconds = Date().timeIntervalSince(cleanupStart)
             if let problem = cleaned.problem {
@@ -484,7 +557,8 @@ final class DictationEngine: ObservableObject {
             var clipID: String?
             if let stored, faceShare > 0.6, source == .speech {
                 clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
-                                        label: RulesCleanup.format(raw[0], style: .verbatim), silent: false)?.id
+                                        label: RulesCleanup.format(raw[0], style: .verbatim), silent: false,
+                                        language: language)?.id
                 if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
@@ -495,6 +569,7 @@ final class DictationEngine: ObservableObject {
             record.speechSeconds = speechSeconds
             record.cleanupSeconds = rawOnly ? nil : cleanupSeconds
             record.fellBack = cleaned.fellBack
+            record.language = language
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
             if pasted {
@@ -547,7 +622,9 @@ final class DictationEngine: ObservableObject {
     func checkLipReadiness() {
         guard let reader, !checkingLips else { return }
         // A tuned model is only scored on clips recorded after its training, so the number stays fair.
-        let pool = learning.adapterInstalled ? Array(ClipStore.all().dropFirst(learning.lastTrainedClipCount)) : ClipStore.all()
+        // Only clips in a language the lip model reads (English for now) count.
+        let readable = ClipStore.all().filter(\.readable)
+        let pool = learning.adapterInstalled ? Array(readable.dropFirst(learning.lastTrainedClipCount)) : readable
         let clips = Array(pool.suffix(20))
         guard clips.count >= (learning.adapterInstalled ? 5 : 1) else { return }
         checkingLips = true

@@ -257,6 +257,13 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Pastes the last dictation again. nil turns it off.
     public var pasteLastShortcut: KeyCombo? = KeyCombo.pasteLastDefault
     public var inputMode: InputMode = .voice
+    /// Languages you dictate in (BCP-47, such as "en-US"). The first is your main language.
+    /// English only by default; up to two. See `Languages`.
+    public var languages: [String] = [Languages.english] { didSet { if languages != Languages.normalised(languages) { languages = Languages.normalised(languages) } } }
+    /// Starts a dictation in your second language. Press once to start, again to finish. Off until set.
+    public var secondLanguageShortcut: KeyCombo?
+    /// Per-app language, keyed by bundle identifier. Missing means your main language.
+    public var appLanguages: [String: String] = [:]
     /// Speech model id from `ModelCatalog`.
     /// Apple's built-in speech until the user downloads a model they prefer.
     public var voiceModel = "apple-speech"
@@ -329,6 +336,9 @@ public struct Settings: Codable, Equatable, Sendable {
         rawShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .rawShortcut)) ?? nil
         pasteLastShortcut = c.contains(.pasteLastShortcut) ? ((try? c.decodeIfPresent(KeyCombo.self, forKey: .pasteLastShortcut)) ?? nil) : d.pasteLastShortcut
         inputMode = v(.inputMode, d.inputMode)
+        languages = Languages.normalised(v(.languages, d.languages))
+        secondLanguageShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .secondLanguageShortcut)) ?? nil
+        appLanguages = v(.appLanguages, d.appLanguages)
         voiceModel = v(.voiceModel, d.voiceModel)
         cameraID = try? c.decode(String.self, forKey: .cameraID)
         micUID = try? c.decode(String.self, forKey: .micUID)
@@ -365,6 +375,26 @@ public struct Settings: Codable, Equatable, Sendable {
         historyDays = v(.historyDays, d.historyDays)
         launchAtLogin = v(.launchAtLogin, d.launchAtLogin)
         finishedWelcome = v(.finishedWelcome, d.finishedWelcome)
+    }
+
+    /// Your main language.
+    public var primaryLanguage: String { languages.first ?? Languages.english }
+    /// Your second language, if you picked one.
+    public var secondLanguage: String? { languages.count > 1 ? languages[1] : nil }
+
+    /// The language a dictation uses: a shortcut's language first, then the prompt's, then the
+    /// app's, then your main language. Anything you no longer have picked falls back to the main one.
+    public func language(for bundleID: String?, prompt: PromptPreset? = nil, forced: String? = nil) -> String {
+        let pick = forced ?? prompt?.language ?? bundleID.flatMap { appLanguages[$0] } ?? primaryLanguage
+        return languages.contains(pick) ? pick : primaryLanguage
+    }
+
+    /// Every recordable SilentType shortcut, by name, to check new ones for clashes.
+    public var namedShortcuts: [String: KeyCombo?] {
+        var all: [String: KeyCombo?] = ["dictate without cleanup": rawShortcut, "paste last": pasteLastShortcut]
+        if let second = secondLanguage { all["dictate in \(Languages.name(second))"] = secondLanguageShortcut }
+        for p in prompts where p.shortcut != nil { all["\u{201C}\(p.name)\u{201D} prompt"] = p.shortcut }
+        return all
     }
 
     /// The prompt for an app: its own, else the default. nil when none applies.
@@ -405,6 +435,11 @@ public struct Settings: Codable, Equatable, Sendable {
                 return "defaultPrompt must be none or one of \(prompts.map(\.id).joined(separator: ", "))"
             }
             defaultPrompt = p.id
+        case "languages":
+            guard let ids = Languages.parse(value) else {
+                return "languages must be one or two of \(Languages.all.map(\.id).joined(separator: ", ")), separated by a comma (the first is your main language)"
+            }
+            languages = ids
         case "voiceModel":
             guard ModelCatalog.voice.contains(where: { $0.id == value }) else {
                 return "voiceModel must be one of \(ModelCatalog.voice.map(\.id).joined(separator: ", "))"
@@ -443,7 +478,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
+    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
                                       "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]

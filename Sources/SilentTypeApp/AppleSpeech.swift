@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SilentKit
 import Speech
 
 /// Apple's built-in speech recognition (SpeechTranscriber, macOS 26+). Nothing ships with
@@ -8,29 +9,54 @@ import Speech
 @available(macOS 26, *)
 actor AppleSpeech {
     enum Failure: LocalizedError {
-        case unsupported, noFormat
+        case unsupported(String), noFormat
         var errorDescription: String? {
             switch self {
-            case .unsupported: return "Apple speech recognition isn't available for English on this Mac."
+            case .unsupported(let name): return "macOS can't recognise \(name) on this Mac. Pick a voice model that covers it on the Models page."
             case .noFormat: return "Apple speech recognition couldn't read the microphone audio."
             }
         }
     }
 
-    private var locale = Locale(identifier: "en-US")
+    /// SpeechTranscriber is Apple's newest model but covers fewer languages; DictationTranscriber
+    /// (the engine behind macOS dictation) covers more, such as Hindi.
+    private enum Kind { case speech, dictation }
+
+    private var locale: Locale
+    private let languageName: String
+    private var kind: Kind = .speech
     private var format: AVAudioFormat?
     private var contextualStrings: [String] = []
 
-    /// Makes sure macOS has its English speech model. macOS manages that model itself; when it
-    /// isn't on this Mac yet, macOS fetches it once (as it does for its own dictation).
+    init(language: String = Languages.english) {
+        locale = Locale(identifier: language)
+        languageName = Languages.name(language)
+    }
+
+    /// True when macOS can recognise this language with one of its two speech engines.
+    static func supports(_ language: String) async -> Bool {
+        let l = Locale(identifier: language)
+        if await SpeechTranscriber.supportedLocale(equivalentTo: l) != nil { return true }
+        return await DictationTranscriber.supportedLocale(equivalentTo: l) != nil
+    }
+
+    /// Makes sure macOS has its speech model for the language. macOS manages that model itself;
+    /// when it isn't on this Mac yet, macOS fetches it once (as it does for its own dictation).
     func prepare() async throws {
-        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else { throw Failure.unsupported }
-        locale = supported
-        let transcriber = makeTranscriber()
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+        if let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) {
+            locale = supported
+            kind = .speech
+        } else if let supported = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+            locale = supported
+            kind = .dictation
+        } else {
+            throw Failure.unsupported(languageName)
+        }
+        let module = makeModule()
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
             try await request.downloadAndInstall()
         }
-        format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
         guard format != nil else { throw Failure.noFormat }
     }
 
@@ -39,8 +65,8 @@ actor AppleSpeech {
     /// 16 kHz mono samples in, text out.
     func transcribe(_ samples: [Float]) async throws -> String {
         guard let format else { throw Failure.noFormat }
-        let transcriber = makeTranscriber()
-        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let module = makeModule()
+        let analyzer = SpeechAnalyzer(modules: [module])
         if !contextualStrings.isEmpty {
             let context = AnalysisContext()
             context.contextualStrings[.general] = contextualStrings
@@ -49,8 +75,10 @@ actor AppleSpeech {
         let buffer = try Self.buffer(samples, as: format)
         let collector = Task { () -> String in
             var text = ""
-            for try await result in transcriber.results where result.isFinal {
-                text += String(result.text.characters)
+            if let t = module as? SpeechTranscriber {
+                for try await result in t.results where result.isFinal { text += String(result.text.characters) }
+            } else if let t = module as? DictationTranscriber {
+                for try await result in t.results where result.isFinal { text += String(result.text.characters) }
             }
             return text
         }
@@ -62,8 +90,11 @@ actor AppleSpeech {
         return try await collector.value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func makeTranscriber() -> SpeechTranscriber {
-        SpeechTranscriber(locale: locale, preset: .transcription)
+    private func makeModule() -> any SpeechModule {
+        switch kind {
+        case .speech: return SpeechTranscriber(locale: locale, preset: .transcription)
+        case .dictation: return DictationTranscriber(locale: locale, preset: .longDictation)
+        }
     }
 
     /// Converts 16 kHz mono Float samples to the analyzer's preferred format.

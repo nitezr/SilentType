@@ -65,6 +65,7 @@ struct PerAppModes: View {
             return "Standard · " + promptName(s.defaultPrompt ?? "", fallback: "No prompt")
         case .app(let id):
             var parts = [OutputRules.style(for: id, settings: s).label, promptName(s.appPrompts[id] ?? "", fallback: "Default prompt")]
+            if s.languages.count > 1, let l = s.appLanguages[id], s.languages.contains(l) { parts.append(Languages.name(l)) }
             if s.privateApps.contains(id) { parts.append("Private") }
             return parts.joined(separator: " · ")
         }
@@ -161,6 +162,16 @@ struct AppModeSheet: View {
                         ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
                     }.labelsHidden().frame(width: 220)
                 }
+                if case .app = target, engine.settings.languages.count > 1 {
+                    GridRow {
+                        Text("Language").font(.callout.weight(.medium))
+                        Picker("", selection: languageBinding) {
+                            Text("Main language (\(Languages.name(engine.settings.primaryLanguage)))").tag("")
+                            Divider()
+                            ForEach(engine.settings.languages, id: \.self) { Text(Languages.name($0)).tag($0) }
+                        }.labelsHidden().frame(width: 220)
+                    }
+                }
                 if case .app = target {
                     GridRow {
                         Text("Private").font(.callout.weight(.medium))
@@ -214,6 +225,12 @@ struct AppModeSheet: View {
         }
     }
 
+    private var languageBinding: Binding<String> {
+        guard case .app(let id) = target else { return .constant("") }
+        return Binding(get: { engine.settings.appLanguages[id] ?? "" },
+                       set: { v in engine.update { $0.appLanguages[id] = v.isEmpty ? nil : v } })
+    }
+
     private var privateBinding: Binding<Bool> {
         guard case .app(let id) = target else { return .constant(false) }
         return Binding(get: { engine.settings.privateApps.contains(id) },
@@ -231,6 +248,7 @@ struct AppModeSheet: View {
             s.modeApps = current.filter { $0 != id }
             s.appStyles[id] = nil
             s.appPrompts[id] = nil
+            s.appLanguages[id] = nil
         }
     }
 }

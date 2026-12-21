@@ -19,6 +19,8 @@ public struct Dictation: Codable, Equatable, Sendable {
     public var cleanupSeconds: Double?
     /// True when cleanup didn't run or failed and the words were typed as heard.
     public var fellBack: Bool?
+    /// The language dictated (BCP-47). nil in older records, which were all English.
+    public var language: String?
 
     public init(date: Date = Date(), mode: String, raw: [String], text: String, engine: String, app: String?, clipID: String? = nil) {
         self.date = date
@@ -43,6 +45,7 @@ public struct Dictation: Codable, Equatable, Sendable {
         speechSeconds = try? c.decode(Double.self, forKey: .speechSeconds)
         cleanupSeconds = try? c.decode(Double.self, forKey: .cleanupSeconds)
         fellBack = try? c.decode(Bool.self, forKey: .fellBack)
+        language = try? c.decode(String.self, forKey: .language)
     }
 }
 

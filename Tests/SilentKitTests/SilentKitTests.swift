@@ -238,3 +238,59 @@ final class CorrectionsTests: XCTestCase {
         XCTAssertEqual(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Push it to GitHub.")?.to, "GitHub")
     }
 }
+
+final class LanguageTests: XCTestCase {
+    func testEnglishByDefaultAndOlderFilesStayEnglish() throws {
+        XCTAssertEqual(Settings().languages, ["en-US"])
+        let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"voiceModel":"parakeet-ultra"}"#.utf8))
+        XCTAssertEqual(old.languages, ["en-US"])
+        XCTAssertNil(old.secondLanguage)
+    }
+
+    func testAtMostTwoKnownLanguages() {
+        XCTAssertEqual(Languages.normalised(["hi-IN", "hi-IN", "xx", "en-US", "fr-FR"]), ["hi-IN", "en-US"])
+        XCTAssertEqual(Languages.normalised([]), ["en-US"])
+        var s = Settings()
+        XCTAssertNil(s.set("languages", to: "English (US), Hindi"))
+        XCTAssertEqual(s.languages, ["en-US", "hi-IN"])
+        XCTAssertNotNil(s.set("languages", to: "en-US, hi-IN, fr-FR"))
+        XCTAssertNotNil(s.set("languages", to: "klingon"))
+        XCTAssertEqual(s.languages, ["en-US", "hi-IN"])
+    }
+
+    func testLanguageOrder() {
+        var s = Settings()
+        s.languages = ["en-US", "hi-IN"]
+        s.appLanguages["net.whatsapp.WhatsApp"] = "hi-IN"
+        let english = PromptPreset(name: "Email", instruction: "x", language: "en-US")
+        XCTAssertEqual(s.language(for: "com.apple.mail"), "en-US")
+        XCTAssertEqual(s.language(for: "net.whatsapp.WhatsApp"), "hi-IN")
+        XCTAssertEqual(s.language(for: "net.whatsapp.WhatsApp", prompt: english), "en-US")
+        XCTAssertEqual(s.language(for: nil, prompt: english, forced: "hi-IN"), "hi-IN")
+        // A language you removed falls back to the main one.
+        s.languages = ["en-US"]
+        XCTAssertEqual(s.language(for: "net.whatsapp.WhatsApp"), "en-US")
+    }
+
+    func testVoiceCoverageAndLips() {
+        XCTAssertEqual(Languages.voiceModel("parakeet-ultra", covers: "fr-FR"), true)
+        XCTAssertEqual(Languages.voiceModel("parakeet-ultra", covers: "hi-IN"), false)
+        XCTAssertNil(Languages.voiceModel("apple-speech", covers: "hi-IN"))
+        XCTAssertTrue(Languages.lipsRead("en-IN"))
+        XCTAssertFalse(Languages.lipsRead("hi-IN"))
+    }
+
+    func testPromptShortcutsJoinClashCheck() {
+        var s = Settings()
+        let combo = KeyCombo(keyCode: 4, modifiers: KeyCombo.option | KeyCombo.shift, key: "H")
+        s.prompts.append(PromptPreset(name: "Hindi chat", instruction: "x", language: "hi-IN", shortcut: combo))
+        XCTAssertEqual(KeyCombo.conflict(combo, others: s.namedShortcuts), "SilentType's \u{201C}Hindi chat\u{201D} prompt shortcut")
+    }
+
+    func testCleanupKeepsTheLanguage() {
+        let hindi = CleanupRequest(source: .speech, candidates: ["नमस्ते"], words: [], language: "hi-IN")
+        XCTAssertTrue(CleanupPrompt.system(hindi).contains("Never translate"))
+        let english = CleanupRequest(source: .speech, candidates: ["hello"], words: [], language: "en-US")
+        XCTAssertFalse(CleanupPrompt.system(english).contains("Never translate"))
+    }
+}
