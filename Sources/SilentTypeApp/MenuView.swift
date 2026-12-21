@@ -51,7 +51,7 @@ struct MenuView: View {
     private var statusLine: String {
         if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
-        return "Hold or tap \(engine.settings.dictationKeyLabel) to dictate"
+        return engine.settings.keyMode.shortHint(engine.settings.dictationKeyLabel)
     }
 
     private var learningLine: String {

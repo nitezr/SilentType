@@ -148,11 +148,35 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Hold the key while you talk, or tap once to start and again to stop.
-public enum ShortcutMode: String, Codable, CaseIterable, Sendable {
-    case hold, tap
+/// How the dictation key works: hold it while you talk, tap it to start and stop, or both.
+public enum KeyMode: String, Codable, CaseIterable, Sendable {
+    case both, hold, tap
 
-    public var label: String { self == .hold ? "Hold to talk" : "Tap to start, tap to stop" }
+    public var label: String {
+        switch self {
+        case .both: return "Hold or tap"
+        case .hold: return "Hold to talk"
+        case .tap: return "Tap to start and stop"
+        }
+    }
+
+    /// One line explaining what the key does, with the key's name in it.
+    public func hint(_ key: String) -> String {
+        switch self {
+        case .both: return "Hold \(key) while you talk and let go to finish. Or tap it once to start hands-free and tap again to stop."
+        case .hold: return "Hold \(key) while you talk and let go to finish."
+        case .tap: return "Tap \(key) once to start and tap it again to stop."
+        }
+    }
+
+    /// Short status line, e.g. for the menu bar.
+    public func shortHint(_ key: String) -> String {
+        switch self {
+        case .both: return "Hold or tap \(key) to dictate"
+        case .hold: return "Hold \(key) to dictate"
+        case .tap: return "Tap \(key) to dictate"
+        }
+    }
 }
 
 /// How SilentType hears you.
@@ -226,7 +250,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var dictationKeyCode: Int? {
         dictationKey == .custom ? customKey?.keyCode : dictationKey.keyCode
     }
-    public var shortcutMode: ShortcutMode = .hold
+    /// Hold, tap, or both (the default).
+    public var keyMode: KeyMode = .both
     /// Starts a dictation that is typed exactly as said, with no AI cleanup. Off until set.
     public var rawShortcut: KeyCombo?
     /// Pastes the last dictation again. nil turns it off.
@@ -300,7 +325,7 @@ public struct Settings: Codable, Equatable, Sendable {
         func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decode(T.self, forKey: k)) ?? fallback }
         dictationKey = v(.dictationKey, d.dictationKey)
         customKey = try? c.decodeIfPresent(HoldKey.self, forKey: .customKey)
-        shortcutMode = v(.shortcutMode, d.shortcutMode)
+        keyMode = v(.keyMode, d.keyMode)
         rawShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .rawShortcut)) ?? nil
         pasteLastShortcut = c.contains(.pasteLastShortcut) ? ((try? c.decodeIfPresent(KeyCombo.self, forKey: .pasteLastShortcut)) ?? nil) : d.pasteLastShortcut
         inputMode = v(.inputMode, d.inputMode)
@@ -368,7 +393,7 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         switch key {
         case "dictationKey": guard let x = pick(DictationKey.self) else { return bad(DictationKey.self) }; dictationKey = x
-        case "shortcutMode": guard let x = pick(ShortcutMode.self) else { return bad(ShortcutMode.self) }; shortcutMode = x
+        case "keyMode": guard let x = pick(KeyMode.self) else { return bad(KeyMode.self) }; keyMode = x
         case "inputMode": guard let x = pick(InputMode.self) else { return bad(InputMode.self) }; inputMode = x
         case "cleanup": guard let x = pick(CleanupEngine.self) else { return bad(CleanupEngine.self) }; cleanup = x
         case "mediaAction": guard let x = pick(MediaAction.self) else { return bad(MediaAction.self) }; mediaAction = x
@@ -418,7 +443,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "shortcutMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
+    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
                                       "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]
