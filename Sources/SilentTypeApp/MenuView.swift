@@ -36,6 +36,7 @@ struct MenuView: View {
             Divider()
             VStack(spacing: 2) {
                 row("Open SilentType…", "macwindow") { open(.main) }
+                row("Settings…", "gearshape") { open(.settings) }
                 if engine.last != nil { row("Copy last dictation", "doc.on.doc") { engine.copyLast() } }
                 if !Permission.allGranted || !engine.settings.finishedWelcome { row("Finish setup…", "checkmark.shield") { open(.welcome) } }
                 row("Quit SilentType", "power") { NSApp.terminate(nil) }
