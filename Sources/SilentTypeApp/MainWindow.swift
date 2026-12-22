@@ -579,7 +579,7 @@ struct TuningComparison: View {
         let when = result.date.formatted(.relative(presentation: .named))
         var text = "Words read right from lips alone, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
         if let previous = result.previous, let now = result.tunedOnSame {
-            text += " The model you had before got \(LipPercent.text(previous)) where this one got \(LipPercent.text(now))."
+            text += " On the ones your previous model hadn't learned from either, it got \(LipPercent.text(previous)) and this one \(LipPercent.text(now))."
         }
         if !result.kept { text += " The new model wasn't better, so SilentType kept the one you had." }
         return text
