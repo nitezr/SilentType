@@ -206,7 +206,8 @@ public enum PracticeBuilder {
         return out + rest
     }
 
-    /// For your first practice, before there are enough dictations to draw from.
+    /// For anyone's first practice, before there are enough dictations to draw from. At least 60, so
+    /// the longest set works on day one.
     static let everyday = [
         "Can we move the meeting to later this afternoon?",
         "I'll send you the file before the end of the day.",
@@ -238,5 +239,40 @@ public enum PracticeBuilder {
         "Happy birthday, I hope you have a wonderful day.",
         "There's a small problem with the second part of the plan.",
         "Give me a moment while I check my calendar.",
+        "Can you open the window, it's getting warm in here?",
+        "We should book the tickets before the prices go up.",
+        "I left my keys on the table next to the door.",
+        "The children are playing football in the park.",
+        "Tell him we'll be there in about half an hour.",
+        "Is there a good place for coffee around the corner?",
+        "I've read the first chapter and I really like it.",
+        "Please keep your voice down, the baby is asleep.",
+        "The train was full, so we had to stand the whole way.",
+        "What did you think of the film we watched last night?",
+        "Put the vegetables in the pan and stir them slowly.",
+        "My brother moved to a bigger flat last month.",
+        "Could you check whether the shop is still open?",
+        "We need fresh paper and a few blue pens.",
+        "I usually go for a walk before breakfast.",
+        "That was the funniest story I've heard all week.",
+        "Leave the box by the front gate, please.",
+        "He forgot his jacket, but it wasn't very cold.",
+        "Shall we try the new place across the road?",
+        "The doctor said I should drink more water.",
+        "Bring a warm blanket and something to eat.",
+        "Who is going to pick up the parcel from the post office?",
+        "I'm looking forward to a quiet weekend at home.",
+        "The music was so loud that we could barely talk.",
+        "Save the photos before you clean up your phone.",
+        "You can park behind the building for free.",
+        "It started to rain just as we left the house.",
+        "Would you rather have tea or orange juice?",
+        "We finished the job much faster than last time.",
+        "Their garden is full of yellow and purple flowers.",
+        "Don't forget to switch off the lights when you go.",
+        "I'd love to visit the mountains in spring.",
+        "The bus stops right in front of the library.",
+        "Ask her if she wants to join us for dinner.",
+        "This chair is more comfortable than it looks.",
     ]
 }

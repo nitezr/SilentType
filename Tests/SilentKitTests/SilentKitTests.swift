@@ -332,6 +332,12 @@ final class PracticeTests: XCTestCase {
         XCTAssertEqual(Set(lines.map { PracticeBuilder.key($0.text) }).count, 20)
     }
 
+    func testSomeoneNewGetsAFullSet() {
+        for s in PracticeBuilder.everyday { XCTAssertTrue(PracticeBuilder.suitable(s), s) }
+        let lines = PracticeBuilder.lines(count: 60, dictations: [], terms: [])
+        XCTAssertEqual(Set(lines.map(\.text)).count, 60)
+    }
+
     func testOlderClipsStillLoad() throws {
         let old = #"{"id":"a","date":"2026-12-19T06:00:00Z","frameCount":50,"label":"Hello there","silent":false}"#
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
