@@ -109,7 +109,7 @@ public enum PracticeBuilder {
         guard !tokens.contains(where: { $0.dropLast().contains(".") }) else { return false }
         // The same few words over and over is a transcription slip, not a sentence.
         let spoken = Learning.words(s)
-        guard Set(spoken).count * 2 > spoken.count else { return false }
+        guard Set(spoken).count * 2 > spoken.count, !zip(spoken, spoken.dropFirst()).contains(where: ==) else { return false }
         return looksEnglish(s)
     }
 

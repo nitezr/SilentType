@@ -307,7 +307,7 @@ final class PracticeTests: XCTestCase {
 
     func testLeavesOutWhatTheLipModelCantLearn() {
         for bad in ["The invoice is for 4500 rupees in total.", "Open github.com and check the page.",
-                    "Too short.", "no no no no no no no no", "मुझे कल सुबह फोन करना है", "Wir treffen uns morgen fr\u{FC}h im B\u{FC}ro."] {
+                    "Too short.", "no no no no no no no no", "I said that that one is fine.", "मुझे कल सुबह फोन करना है", "Wir treffen uns morgen fr\u{FC}h im B\u{FC}ro."] {
             XCTAssertEqual(PracticeBuilder.sentences(bad), [], bad)
         }
     }

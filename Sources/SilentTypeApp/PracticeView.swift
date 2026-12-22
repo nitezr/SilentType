@@ -70,8 +70,11 @@ final class PracticeSession: ObservableObject {
     static func make(engine: DictationEngine, count: Int) -> PracticeSession {
         let clips = ClipStore.all()
         let english = { (language: String?) in Languages.lipsRead(language ?? Languages.english) }
-        let dictations = History.recent(limit: 1000).filter { english($0.language) }.map(\.text)
-            + clips.filter { $0.practice != true && $0.readable }.map(\.label)
+        let history = History.recent(limit: 1000)
+        // History has the tidied wording. A clip's own label is only needed once its dictation has expired.
+        let inHistory = Set(history.compactMap(\.clipID))
+        let dictations = history.filter { english($0.language) }.map(\.text)
+            + clips.filter { $0.practice != true && $0.readable && !inHistory.contains($0.id) }.map(\.label)
         let lines = PracticeBuilder.lines(count: count, dictations: dictations, terms: Vocabulary.load().allTerms,
                                           practised: clips.filter { $0.practice == true }.map(\.label))
         return PracticeSession(engine: engine, lines: lines)
