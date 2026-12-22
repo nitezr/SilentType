@@ -24,7 +24,10 @@ final class Hotkey {
     var raw: KeyCombo?
     var combos: [String: KeyCombo] = [:]
     /// True while the user records a new shortcut in Settings, so keys aren't acted on.
-    var suspended = false
+    var suspended = false {
+        // The key's release isn't seen while suspended, so don't come back believing it's still down.
+        didSet { if suspended { held = false } }
+    }
 
     /// The key code to watch; nil turns the dictation key off (custom key not recorded yet).
     var keyCode: Int64? = 61
