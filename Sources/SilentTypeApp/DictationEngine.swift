@@ -194,7 +194,7 @@ final class DictationEngine: ObservableObject {
         }
     }
 
-    static func lipModelFolder() -> URL? {
+    nonisolated static func lipModelFolder() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let env = ProcessInfo.processInfo.environment["SILENTTYPE_MODELS"] { candidates.append(URL(fileURLWithPath: env)) }
