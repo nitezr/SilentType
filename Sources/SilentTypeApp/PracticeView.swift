@@ -253,7 +253,8 @@ struct PracticeSheet: View {
 
             HStack(spacing: Space.m) {
                 mouth
-                Text(status).font(Typo.body).foregroundStyle(problem ? AnyShapeStyle(Theme.amber) : AnyShapeStyle(.secondary))
+                if problem { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber) }
+                Text(status).font(Typo.body).foregroundStyle(problem ? .primary : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
@@ -341,7 +342,7 @@ struct PracticeCard: View {
         Card {
             VStack(alignment: .leading, spacing: Space.m) {
                 Text("Reading practice").font(.headline)
-                Text("Read short sentences aloud and SilentType saves how your lips move. They're made on this Mac from your own dictations and vocabulary. Because the words are known in advance, every clip has the right label.")
+                Text("Read short sentences aloud and SilentType saves how your lips move. They're made on this Mac from your own dictations and vocabulary. It knows exactly what you said, so each one is a cleaner lesson than a normal dictation.")
                     .fixedSize(horizontal: false, vertical: true)
                 if done.sentences > 0 {
                     Text("\(done.sentences) sentences read so far, \(Self.length(done.seconds)) in total.")
