@@ -42,6 +42,10 @@ final class DictationEngine: ObservableObject {
     @Published var settings = SilentKit.Settings.load()
     @Published private(set) var learning = Learning.load()
     @Published private(set) var checkingLips = false
+    /// Set while the lip model is being tuned to you.
+    @Published private(set) var tuning: TuningProgress?
+    @Published private(set) var tuningProblem: String?
+    private var tuningTask: Task<Void, Never>?
     /// Your words so far, shown in the pill while you talk.
     @Published private(set) var draft = ""
     @Published private(set) var stats = UsageStats.load()
@@ -277,7 +281,7 @@ final class DictationEngine: ObservableObject {
     }
 
     /// Records a newly installed or replaced personal model once, with the score it got on clips it
-    /// never trained on (Personal/training.json, written by scripts/train_personal.py).
+    /// never trained on (Personal/training.json, written by LipTuner).
     private func notePersonalModel(installed: Bool) {
         var state = Learning.load()
         guard state.note(Self.personalFolder().flatMap(PersonalTraining.load), installed: installed) else { return }
@@ -638,6 +642,45 @@ final class DictationEngine: ObservableObject {
                 self.learning = state
                 self.checkingLips = false
             }
+        }
+    }
+
+    /// Tunes the lip model to you with every dictation saved so far. Runs on this Mac only.
+    func tuneLips() {
+        guard tuningTask == nil, let folder = Self.lipModelFolder() else { return }
+        tuningProblem = nil
+        tuning = TuningProgress(step: "Getting ready", done: 0)
+        let state = learning
+        tuningTask = Task.detached(priority: .utility) { [weak self] in
+            // Keeps the Mac from sleeping halfway, even when the screen is off.
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Tuning the lip model")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            let outcome: Result<TuningResult, Error>
+            do {
+                outcome = .success(try await LipTuner.run(folder: folder, state: state) {
+                    await MainActor.run { [weak self] in self?.recording ?? false }
+                } progress: { p in
+                    Task { @MainActor [weak self] in if self?.tuning != nil { self?.tuning = p } }
+                })
+            } catch { outcome = .failure(error) }
+            await self?.finishTuning(outcome)
+        }
+    }
+
+    func cancelTuning() { tuningTask?.cancel() }
+
+    private func finishTuning(_ outcome: Result<TuningResult, Error>) {
+        tuning = nil
+        tuningTask = nil
+        switch outcome {
+        case .success(let result):
+            var state = Learning.load()
+            state.lastTuning = result
+            Learning.save(state)
+            learning = state
+            if result.kept { loadLipModel() }
+        case .failure(let error):
+            if !(error is CancellationError) { tuningProblem = error.localizedDescription }
         }
     }
 

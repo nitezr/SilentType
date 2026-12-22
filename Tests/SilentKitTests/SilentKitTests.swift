@@ -310,7 +310,7 @@ final class LanguageTests: XCTestCase {
         XCTAssertFalse(state.note(second, installed: true))
         XCTAssertEqual(state.history.map(\.wordAccuracy), [0.3, 0.4])
         XCTAssertEqual(state.lastTrainedClipCount, 92)
-        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)]).map(\.id), ["4.0"])
+        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)].filter { !$0.heldOut || $0.date > state.trainedThrough! }).map(\.id), ["4.0"])
         XCTAssertTrue(state.note(nil, installed: false))
         XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)]).count, 3)
     }
@@ -372,5 +372,32 @@ final class PracticeTests: XCTestCase {
         let old = #"{"id":"a","date":"2026-12-19T06:00:00Z","frameCount":50,"label":"Hello there","silent":false}"#
         let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
         XCTAssertNil(try d.decode(LipClip.self, from: Data(old.utf8)).practice)
+    }
+
+    func testTuningNeverLearnsFromTestSentences() {
+        var clips = (0..<200).map { i in
+            LipClip(id: UUID().uuidString, date: Date(timeIntervalSince1970: Double(i)), frameCount: 50, label: "sentence \(i % 60)", silent: false)
+        }
+        clips += (0..<60).map { i in
+            var c = LipClip(id: UUID().uuidString, date: Date(), frameCount: 50, label: "Sentence \(i).", silent: false)
+            c.practice = true
+            return c
+        }
+        let plan = TuningPlan(clips: clips)
+        XCTAssertTrue((20...80).contains(plan.test.count), "about a quarter is set aside")
+        XCTAssertTrue(plan.test.allSatisfy { $0.practice != true })
+        let asked = Set(plan.test.map { Learning.words($0.label) })
+        XCTAssertTrue(plan.train.allSatisfy { !asked.contains(Learning.words($0.label)) })
+        XCTAssertFalse(TuningPlan(clips: Array(clips.prefix(6))).ready)
+    }
+
+    func testOnlyABetterTunedModelIsKept() {
+        func kept(_ general: Double, _ tuned: Double, _ previous: Double? = nil, _ same: Double? = nil) -> Bool {
+            TuningResult(date: Date(), learnedFrom: 60, sentences: 20, general: general, tuned: tuned, previous: previous, tunedOnSame: same).kept
+        }
+        XCTAssertTrue(kept(0.3, 0.4))
+        XCTAssertFalse(kept(0.3, 0.3))
+        XCTAssertFalse(kept(0.3, 0.4, 0.45, 0.4))
+        XCTAssertTrue(kept(0.3, 0.4, 0.4, 0.4))
     }
 }

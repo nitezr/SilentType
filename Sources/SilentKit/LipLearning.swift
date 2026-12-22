@@ -17,6 +17,12 @@ public struct LipClip: Codable, Sendable, Identifiable {
     /// True when the lip model can learn from this clip (it reads English only for now).
     public var readable: Bool { Languages.lipsRead(language ?? Languages.english) }
 
+    /// Set aside for scoring: the same quarter of real dictations every time, picked by id.
+    public var heldOut: Bool {
+        guard practice != true else { return false }
+        return id.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 } >> 32 % 4 == 0
+    }
+
     public static let side = 96
 }
 
@@ -47,10 +53,8 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var trainedThrough: Date?
     /// Which tuned model is installed (training.json's `version`), so a replacement is noticed.
     public var adapterVersion: String?
-    /// The general model's score on the same sentences the tuned model was scored on.
-    public var generalAccuracy: Double?
-    public var tunedAccuracy: Double?
-    public var comparedOn: Int?
+    /// How the last tuning went, whether or not its model was kept.
+    public var lastTuning: TuningResult?
 
     public init() {}
     public var latest: LipReadiness? { history.last }
@@ -59,7 +63,7 @@ public struct LearningState: Codable, Sendable, Equatable {
     /// `clips` must be oldest first and readable by the lip model.
     public func unseen(_ clips: [LipClip]) -> [LipClip] {
         guard adapterInstalled else { return clips }
-        if let trainedThrough { return clips.filter { $0.date > trainedThrough } }
+        if let trainedThrough { return clips.filter { $0.date > trainedThrough || $0.heldOut } }
         return Array(clips.dropFirst(lastTrainedClipCount))
     }
 
@@ -70,9 +74,6 @@ public struct LearningState: Codable, Sendable, Equatable {
         adapterVersion = installed ? training?.version : nil
         trainedThrough = installed ? training?.trainedThrough : nil
         lastTrainedClipCount = installed ? (training?.clips ?? 0) : 0
-        generalAccuracy = installed ? training?.before : nil
-        tunedAccuracy = installed ? training?.after : nil
-        comparedOn = installed ? training?.test : nil
         if installed, let training {
             history.append(LipReadiness(date: Date(), clips: training.clips, wordAccuracy: training.after,
                                         adapter: true, tested: training.test))
@@ -81,7 +82,54 @@ public struct LearningState: Codable, Sendable, Equatable {
     }
 }
 
-/// Personal/training.json, written by scripts/train_personal.py next to a tuned model.
+/// One tuning, scored on real dictations none of the compared models learned from.
+public struct TuningResult: Codable, Sendable, Equatable {
+    public var date: Date
+    /// Dictations it learned from, and sentences every model was scored on.
+    public var learnedFrom: Int
+    public var sentences: Int
+    public var general: Double
+    public var tuned: Double
+    /// The model in use before, on the sentences it hadn't learned from, next to the new one on those same sentences.
+    public var previous: Double?
+    public var tunedOnSame: Double?
+    /// False when the new model wasn't better, so the one in use was kept.
+    public var kept: Bool
+
+    public init(date: Date, learnedFrom: Int, sentences: Int, general: Double, tuned: Double, previous: Double? = nil, tunedOnSame: Double? = nil) {
+        self.date = date
+        self.learnedFrom = learnedFrom
+        self.sentences = sentences
+        self.general = general
+        self.tuned = tuned
+        self.previous = previous
+        self.tunedOnSame = tunedOnSame
+        // A tie with the general model isn't worth switching for; a tie with the last tuned one is,
+        // because the new one has seen more of you.
+        kept = tuned > general && (tunedOnSame ?? 1) >= (previous ?? 0)
+    }
+}
+
+/// Which clips a tuning learns from and which it is scored on.
+public struct TuningPlan: Sendable {
+    public static let minimumTraining = 20
+    public static let minimumTest = 5
+
+    public var train: [LipClip]
+    public var test: [LipClip]
+    public var ready: Bool { train.count >= Self.minimumTraining && test.count >= Self.minimumTest }
+
+    /// `clips` oldest first. One in four real dictations is set aside for good, so no model tuned in
+    /// the app ever learns from it. Practice sentences are only for learning.
+    public init(clips: [LipClip]) {
+        let usable = clips.filter { $0.readable && !$0.silent && $0.frameCount <= 512 }
+        test = usable.filter { $0.heldOut }
+        let asked = Set(test.map { Learning.words($0.label) })
+        train = usable.filter { !$0.heldOut && !asked.contains(Learning.words($0.label)) }
+    }
+}
+
+/// Personal/training.json, saved next to a tuned model.
 public struct PersonalTraining: Codable, Sendable, Equatable {
     /// Share of words right before and after tuning, on sentences the scored model never trained on.
     public var before: Double
@@ -95,9 +143,21 @@ public struct PersonalTraining: Codable, Sendable, Equatable {
 
     public var clips: Int { total ?? train + test }
 
+    public init(before: Double, after: Double, train: Int, test: Int, total: Int? = nil, trainedThrough: Date? = nil, version: String? = nil) {
+        self.before = before
+        self.after = after
+        self.train = train
+        self.test = test
+        self.total = total
+        self.trainedThrough = trainedThrough
+        self.version = version
+    }
+
     public static func load(from folder: URL) -> PersonalTraining? {
         Store.load(PersonalTraining.self, from: folder.appendingPathComponent("training.json"))
     }
+
+    public func save(in folder: URL) throws { try Store.save(self, to: folder.appendingPathComponent("training.json")) }
 }
 
 /// Stores clips on disk: `LipClips/<id>.json` (label) + `<id>.gray` (raw frames).

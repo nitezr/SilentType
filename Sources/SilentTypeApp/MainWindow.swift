@@ -373,13 +373,6 @@ struct LearningPage: View {
     private var needed: Int { Learning.typicalClipsNeeded }
     @State private var untilCheck = 0
 
-    private var tunedDetail: String {
-        let state = engine.learning
-        let base = "The lip model has been tuned on your dictations (\(state.lastTrainedClipCount) collected at the time)."
-        guard let general = state.generalAccuracy, let tuned = state.tunedAccuracy, let n = state.comparedOn else { return base }
-        return base + " On the same \(n) sentences, the general model read \(LipPercent.text(general)) of your words right and the tuned one \(LipPercent.text(tuned))."
-    }
-
     private func checkedOn(_ check: LipReadiness) -> String {
         guard let n = check.tested else { return "your last \(min(20, check.clips)) dictations" }
         return n == 1 ? "1 dictation" : "\(n) dictations"
@@ -396,18 +389,7 @@ struct LearningPage: View {
                 }
             }
 
-            Card {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Text("Lip model").font(.headline)
-                        StatusChip(text: tuned ? "Tuned to you" : "Not trained on you yet", color: tuned ? Theme.green : Theme.amber)
-                    }
-                    Text(tuned
-                         ? tunedDetail
-                         : "It's still using the general lip model, which has never seen your face. Your dictations are being collected; personal training starts at about \(needed). \(max(0, needed - engine.clipCount)) to go.")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            LipModelCard(engine: engine)
 
             PracticeCard(engine: engine)
 
@@ -423,7 +405,7 @@ struct LearningPage: View {
                         AccuracyChart(points: engine.learning.history).frame(height: 150)
                         Label(tuned
                               ? "Each bar is one check, always on sentences the model never learned from. The sentences change each time, so small ups and downs are normal."
-                              : "Each bar is one check of the general model on your latest 20 sentences. The sentences change each time, so the score moves up and down a little (like 8% then 4%). It won't climb properly until training on your lips starts.",
+                              : "Each bar is one check of the general model on your latest 20 sentences. The sentences change each time, so the score moves up and down a little (like 8% then 4%). It won't climb properly until you tune it to your lips.",
                               systemImage: "info.circle")
                             .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
@@ -495,6 +477,112 @@ struct LearningPage: View {
         case ..<0.7: return "At \(pct)% short phrases work well, and cleanup fixes many mistakes. Worth a try."
         default: return "At \(pct)% SilentType reads you well. You're ready to go silent whenever you like."
         }
+    }
+}
+
+/// Tune the lip model to you, see how it's going, and what the last tuning changed.
+struct LipModelCard: View {
+    @ObservedObject var engine: DictationEngine
+    @State private var plan = TuningPlan(clips: [])
+    @State private var newClips = 0
+
+    private var tuned: Bool { engine.learning.adapterInstalled }
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text("Lip model").font(.headline)
+                    StatusChip(text: tuned ? "Tuned to you" : "Not tuned to you yet", color: tuned ? Theme.green : Theme.amber)
+                }
+                Text(summary).fixedSize(horizontal: false, vertical: true)
+                if let result = engine.learning.lastTuning { TuningComparison(result: result) }
+                if let p = engine.tuning {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: p.done)
+                        HStack {
+                            Text(p.step).font(Typo.help).foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Stop") { engine.cancelTuning() }.buttonStyle(QuietButtonStyle())
+                        }
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        Button(tuned ? "Tune again" : "Tune to my lips") { engine.tuneLips() }
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(!plan.ready || !engine.lipModelReady)
+                        Text(hint).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let problem = engine.tuningProblem {
+                    Label(problem, systemImage: "exclamationmark.triangle").font(Typo.help).foregroundStyle(Theme.amber)
+                }
+            }
+        }
+        .onAppear(perform: refresh)
+        .onChange(of: engine.clipCount) { refresh() }
+        .onChange(of: engine.learning) { refresh() }
+    }
+
+    private func refresh() {
+        let clips = ClipStore.all()
+        plan = TuningPlan(clips: clips)
+        newClips = max(0, clips.filter(\.readable).count - engine.learning.lastTrainedClipCount)
+    }
+
+    private var summary: String {
+        guard tuned else {
+            return "It's still the general lip model, which has never seen your face. Tuning teaches it how your mouth moves, using the dictations and practice saved on this Mac."
+        }
+        let since = newClips == 0 ? "" : newClips == 1 ? " You've added 1 more since." : " You've added \(newClips) more since."
+        return "Tuned when you had \(engine.learning.lastTrainedClipCount) dictations.\(since)"
+    }
+
+    private var hint: String {
+        if !engine.lipModelReady { return "Download the lip model in Models first." }
+        if !plan.ready {
+            let more = max(TuningPlan.minimumTraining - plan.train.count, (TuningPlan.minimumTest - plan.test.count) * 4)
+            return "About \(more) more dictation\(more == 1 ? "" : "s") needed."
+        }
+        return "Takes a few minutes and stays on this Mac. You can keep dictating."
+    }
+}
+
+/// The last tuning's scores, all on the same sentences, which none of the models learned from.
+struct TuningComparison: View {
+    let result: TuningResult
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            row("General model", result.general, Theme.violet.opacity(0.55))
+            row("Tuned to you", result.tuned, Theme.accentDiagonal)
+            Text(note).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func row(_ name: String, _ value: Double, _ fill: some ShapeStyle) -> some View {
+        HStack(spacing: 10) {
+            Text(name).font(Typo.help).frame(width: 100, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.06))
+                    Capsule().fill(fill).frame(width: max(4, geo.size.width * min(1, value)))
+                }
+            }
+            .frame(height: 8)
+            Text(LipPercent.text(value)).font(Typo.help.weight(.semibold)).monospacedDigit().frame(width: 36, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var note: String {
+        let when = result.date.formatted(.relative(presentation: .named))
+        var text = "Words read right from lips alone, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
+        if let previous = result.previous, let now = result.tunedOnSame {
+            text += " The model you had before got \(LipPercent.text(previous)) where this one got \(LipPercent.text(now))."
+        }
+        if !result.kept { text += " The new model wasn't better, so SilentType kept the one you had." }
+        return text
     }
 }
 

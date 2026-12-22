@@ -37,11 +37,22 @@ public final class LipTrainer {
         public let features: [Float]
         public let frames: Int
         public let tokens: [Int]
+
+        /// The same dictation with a few frames hidden, so the model can't lean on any one moment.
+        public func blinking<R: RandomNumberGenerator>(using random: inout R) -> Sample {
+            guard frames > 20 else { return self }
+            let start = Int.random(in: 0..<(frames - 8), using: &random)
+            let length = Int.random(in: 2...8, using: &random)
+            var hidden = features
+            for i in (start * LipTrainer.featureWidth)..<((start + length) * LipTrainer.featureWidth) { hidden[i] = 0 }
+            return Sample(features: hidden, frames: frames, tokens: tokens)
+        }
     }
 
     static let maxFrames = 512
     static let maxTokens = 95
-    private static let width = 768, heads = 12, featureWidth = 512
+    private static let width = 768, heads = 12
+    fileprivate static let featureWidth = 512
     private static let encoderLayers = 12, decoderLayers = 6
     private static let smoothing: Float = 0.1
 
