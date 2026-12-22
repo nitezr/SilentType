@@ -238,6 +238,13 @@ enum PillSnapshots {
         save(DictationCompare(d: d, close: {}, delete: {}).background(Color(nsColor: .windowBackgroundColor)),
              dir.appendingPathComponent("history-compare.png"))
 
+        // Scores that land on grid lines, so a bar that misses its line is easy to see.
+        let checks = [(0.25, false), (0.33, true), (0.5, true), (0.1, true)].enumerated().map { i, c in
+            LipReadiness(date: Date(), clips: 50 + i * 10, wordAccuracy: c.0, adapter: c.1)
+        }
+        save(AccuracyChart(points: checks).frame(width: 560, height: 150).padding(20).background(Color(nsColor: .windowBackgroundColor)),
+             dir.appendingPathComponent("lip-accuracy-chart.png"))
+
         let found = Corrections.Found(from: "pria", to: "Priya", corrected: "Send it to Priya tomorrow.")
         save(CorrectionCard(found: found, learned: false, add: {}, dismiss: {}).padding(20).background(Theme.backdrop),
              dir.appendingPathComponent("correction-prompt.png"))

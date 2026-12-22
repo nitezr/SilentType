@@ -25,12 +25,15 @@ public struct LipReadiness: Codable, Sendable, Equatable {
     /// 0–1: share of words the lip model gets right by itself.
     public var wordAccuracy: Double
     public var adapter: Bool
+    /// How many dictations this score was measured on. nil in older checks.
+    public var tested: Int?
 
-    public init(date: Date, clips: Int, wordAccuracy: Double, adapter: Bool) {
+    public init(date: Date, clips: Int, wordAccuracy: Double, adapter: Bool, tested: Int? = nil) {
         self.date = date
         self.clips = clips
         self.wordAccuracy = wordAccuracy
         self.adapter = adapter
+        self.tested = tested
     }
 }
 
@@ -38,9 +41,61 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var history: [LipReadiness] = []
     public var lastTrainedClipCount = 0
     public var adapterInstalled = false
+    /// The tuned model learned from clips up to this date. nil for models installed before this was recorded.
+    public var trainedThrough: Date?
+    /// Which tuned model is installed (training.json's `version`), so a replacement is noticed.
+    public var adapterVersion: String?
+    /// The general model's score on the same sentences the tuned model was scored on.
+    public var generalAccuracy: Double?
+    public var tunedAccuracy: Double?
+    public var comparedOn: Int?
 
     public init() {}
     public var latest: LipReadiness? { history.last }
+
+    /// The clips a fair check may use: ones the installed tuned model never learned from.
+    /// `clips` must be oldest first and readable by the lip model.
+    public func unseen(_ clips: [LipClip]) -> [LipClip] {
+        guard adapterInstalled else { return clips }
+        if let trainedThrough { return clips.filter { $0.date > trainedThrough } }
+        return Array(clips.dropFirst(lastTrainedClipCount))
+    }
+
+    /// Records the tuned model that is now installed. Returns false if nothing changed.
+    public mutating func note(_ training: PersonalTraining?, installed: Bool) -> Bool {
+        guard installed != adapterInstalled || (installed && training?.version != adapterVersion) else { return false }
+        adapterInstalled = installed
+        adapterVersion = installed ? training?.version : nil
+        trainedThrough = installed ? training?.trainedThrough : nil
+        lastTrainedClipCount = installed ? (training?.clips ?? 0) : 0
+        generalAccuracy = installed ? training?.before : nil
+        tunedAccuracy = installed ? training?.after : nil
+        comparedOn = installed ? training?.test : nil
+        if installed, let training {
+            history.append(LipReadiness(date: Date(), clips: training.clips, wordAccuracy: training.after,
+                                        adapter: true, tested: training.test))
+        }
+        return true
+    }
+}
+
+/// Personal/training.json, written by scripts/train_personal.py next to a tuned model.
+public struct PersonalTraining: Codable, Sendable, Equatable {
+    /// Share of words right before and after tuning, on sentences the scored model never trained on.
+    public var before: Double
+    public var after: Double
+    public var train: Int
+    public var test: Int
+    /// Clips collected when it was trained. Older files only have train and test, which add up to it.
+    public var total: Int?
+    public var trainedThrough: Date?
+    public var version: String?
+
+    public var clips: Int { total ?? train + test }
+
+    public static func load(from folder: URL) -> PersonalTraining? {
+        Store.load(PersonalTraining.self, from: folder.appendingPathComponent("training.json"))
+    }
 }
 
 /// Stores clips on disk: `LipClips/<id>.json` (label) + `<id>.gray` (raw frames).
@@ -120,6 +175,8 @@ public enum ClipStore {
 public enum Learning {
     /// Rough number of dictations most people need before silent mode is usable.
     public static let typicalClipsNeeded = 150
+    /// A tuned model needs this many new dictations before it can be checked fairly.
+    public static let newClipsToCheck = 5
 
     public static func load() -> LearningState { Store.load(LearningState.self, from: Store.learningFile) ?? LearningState() }
     public static func save(_ s: LearningState) { try? Store.save(s, to: Store.learningFile) }

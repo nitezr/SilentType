@@ -371,6 +371,19 @@ struct LearningPage: View {
 
     private var tuned: Bool { engine.learning.adapterInstalled }
     private var needed: Int { Learning.typicalClipsNeeded }
+    @State private var untilCheck = 0
+
+    private var tunedDetail: String {
+        let state = engine.learning
+        let base = "The lip model has been tuned on your dictations (\(state.lastTrainedClipCount) collected at the time)."
+        guard let general = state.generalAccuracy, let tuned = state.tunedAccuracy, let n = state.comparedOn else { return base }
+        return base + " On the same \(n) sentences, the general model read \(LipPercent.text(general)) of your words right and the tuned one \(LipPercent.text(tuned))."
+    }
+
+    private func checkedOn(_ check: LipReadiness) -> String {
+        guard let n = check.tested else { return "your last \(min(20, check.clips)) dictations" }
+        return n == 1 ? "1 dictation" : "\(n) dictations"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
@@ -390,7 +403,7 @@ struct LearningPage: View {
                         StatusChip(text: tuned ? "Tuned to you" : "Not trained on you yet", color: tuned ? Theme.green : Theme.amber)
                     }
                     Text(tuned
-                         ? "SilentType has trained on \(engine.learning.lastTrainedClipCount) of your dictations. It retrains as you collect more."
+                         ? tunedDetail
                          : "It's still using the general lip model, which has never seen your face. Your dictations are being collected; personal training starts at about \(needed). \(max(0, needed - engine.clipCount)) to go.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -402,24 +415,27 @@ struct LearningPage: View {
                     if let latest = engine.learning.latest {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
                             Text(LipPercent.text(latest.wordAccuracy)).font(.system(size: 34, weight: .bold, design: .rounded))
-                            Text("of your words read right from lips alone, with no sound and before cleanup. Checked \(latest.date.formatted(.relative(presentation: .named))) on your last \(min(20, latest.clips)) dictations.")
+                            Text("of your words read right from lips alone, with no sound and before cleanup. Checked \(latest.date.formatted(.relative(presentation: .named))) on \(checkedOn(latest)).")
                                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         AccuracyChart(points: engine.learning.history).frame(height: 150)
                         Label(tuned
-                              ? "Each bar is one check. Small ups and downs are normal because each check uses your latest 20 sentences, which are different every time."
+                              ? "Each bar is one check, always on sentences the model never learned from. The sentences change each time, so small ups and downs are normal."
                               : "Each bar is one check of the general model on your latest 20 sentences. The sentences change each time, so the score moves up and down a little (like 8% then 4%). It won't climb properly until training on your lips starts.",
                               systemImage: "info.circle")
                             .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text("Not measured yet. It checks itself every 25 dictations, or you can check now.").foregroundStyle(.secondary)
+                        Text("Not measured yet. It checks itself every 10 dictations, or you can check now.").foregroundStyle(.secondary)
                     }
                     HStack {
                         Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
                             .buttonStyle(QuietButtonStyle())
-                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady)
+                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady || untilCheck > 0)
                         if !engine.lipModelReady {
                             Text("Download the lip model in Models to check.").font(.caption).foregroundStyle(.secondary)
+                        } else if untilCheck > 0 {
+                            Text("\(untilCheck) more dictation\(untilCheck == 1 ? "" : "s") needed, so it's checked on sentences it hasn't learned.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                     }
@@ -457,7 +473,9 @@ struct LearningPage: View {
                 }
             }
         }
-        .onAppear { engine.refreshLearning() }
+        .onAppear { engine.refreshLearning(); untilCheck = engine.clipsUntilCheck }
+        .onChange(of: engine.clipCount) { untilCheck = engine.clipsUntilCheck }
+        .onChange(of: engine.learning) { untilCheck = engine.clipsUntilCheck }
         .confirmationDialog("Delete all lip clips?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { engine.deleteLipData() }
         } message: {
@@ -478,38 +496,48 @@ struct LearningPage: View {
     }
 }
 
-/// One bar per lip check: the score on top, how many dictations you had under it, on a 0–100% scale.
+/// One bar per lip check: the score on top, how many dictations you had under it.
+/// Bars, grid lines and axis labels all share one scale, so a 25% bar ends on the 25% line.
 struct AccuracyChart: View {
     let points: [LipReadiness]
+    /// Room above the top line for the score of a bar that reaches it.
+    private let headroom: CGFloat = 16
 
     var body: some View {
         let shown = Array(points.suffix(12))
         // Zoom the scale so low scores are readable: the top is 10, 25, 50 or 100%.
-        let top = [0.10, 0.25, 0.5, 1.0].first { $0 >= (shown.map(\.wordAccuracy).max() ?? 0) * 1.15 } ?? 1.0
+        let top = [0.10, 0.25, 0.5, 1.0].first { $0 >= (shown.map(\.wordAccuracy).max() ?? 0) } ?? 1.0
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .trailing) {
-                    Text("\(Int(top * 100))%"); Spacer(); Text("\(Int(top * 50))%"); Spacer(); Text("0%")
-                }
-                .font(.system(size: 9)).foregroundStyle(.secondary).frame(width: 30)
-                GeometryReader { geo in
-                    ZStack(alignment: .bottomLeading) {
-                        VStack { Divider(); Spacer(); Divider().opacity(0.6); Spacer(); Divider() }
-                        HStack(alignment: .bottom, spacing: 10) {
-                            ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
-                                VStack(spacing: 3) {
+            GeometryReader { geo in
+                let plot = max(1, geo.size.height - headroom)
+                ZStack(alignment: .bottomLeading) {
+                    ForEach([0, 0.5, 1.0], id: \.self) { step in
+                        HStack(spacing: 6) {
+                            Text(axisLabel(top * step))
+                                .font(.system(size: 9)).foregroundStyle(.secondary).monospacedDigit()
+                                .frame(width: 30, alignment: .trailing)
+                            Rectangle().fill(Color.primary.opacity(step == 0.5 ? 0.07 : 0.12)).frame(height: 1)
+                        }
+                        // A zero-height row keeps the line, not the label's bottom edge, on the value.
+                        .frame(height: 0)
+                        .offset(y: -plot * step)
+                    }
+                    HStack(alignment: .bottom, spacing: 10) {
+                        ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                            RoundedRectangle(cornerRadius: 4)
+                                .fill(p.adapter ? AnyShapeStyle(Theme.accentDiagonal) : AnyShapeStyle(Theme.violet.opacity(0.55)))
+                                .frame(width: 26, height: max(3, plot * min(1, p.wordAccuracy / top)))
+                                .overlay(alignment: .top) {
                                     Text(LipPercent.text(p.wordAccuracy))
                                         .font(.system(size: 10, weight: .semibold)).monospacedDigit()
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(p.adapter ? AnyShapeStyle(Theme.accentDiagonal) : AnyShapeStyle(Theme.violet.opacity(0.55)))
-                                        .frame(width: 26, height: max(3, (geo.size.height - 16) * min(1, p.wordAccuracy / top)))
+                                        .fixedSize().frame(height: 13).offset(y: -15)
                                 }
                                 .help("\(p.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())) · \(p.clips) dictations · \(p.adapter ? "tuned model" : "general model")")
-                            }
                         }
-                        .padding(.horizontal, 6)
                     }
+                    .padding(.leading, 42)
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .bottomLeading)
             }
             HStack(alignment: .top, spacing: 6) {
                 Color.clear.frame(width: 30, height: 1)
@@ -532,6 +560,11 @@ struct AccuracyChart: View {
                 }
             }
         }
+    }
+
+    private func axisLabel(_ value: Double) -> String {
+        let pct = value * 100
+        return pct == pct.rounded() ? "\(Int(pct))%" : String(format: "%.1f%%", pct)
     }
 }
 

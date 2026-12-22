@@ -276,20 +276,11 @@ final class DictationEngine: ObservableObject {
         return FileManager.default.fileExists(atPath: dir.appendingPathComponent("LipEncoder.mlmodelc").path) ? dir : nil
     }
 
-    /// Records a newly installed personal model once, with the score it got on clips it never
-    /// trained on (Personal/training.json, written by scripts/train_personal.py).
+    /// Records a newly installed or replaced personal model once, with the score it got on clips it
+    /// never trained on (Personal/training.json, written by scripts/train_personal.py).
     private func notePersonalModel(installed: Bool) {
         var state = Learning.load()
-        guard installed != state.adapterInstalled else { return }
-        state.adapterInstalled = installed
-        if installed, let dir = Self.personalFolder(),
-           let data = try? Data(contentsOf: dir.appendingPathComponent("training.json")),
-           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let after = info["after"] as? Double {
-            let clips = ((info["train"] as? Int) ?? 0) + ((info["test"] as? Int) ?? 0)
-            state.lastTrainedClipCount = clips
-            state.history.append(LipReadiness(date: Date(), clips: clips, wordAccuracy: after, adapter: true))
-        }
+        guard state.note(Self.personalFolder().flatMap(PersonalTraining.load), installed: installed) else { return }
         Learning.save(state)
         learning = state
     }
@@ -624,9 +615,9 @@ final class DictationEngine: ObservableObject {
         // A tuned model is only scored on clips recorded after its training, so the number stays fair.
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
-        let pool = learning.adapterInstalled ? Array(readable.dropFirst(learning.lastTrainedClipCount)) : readable
+        let pool = learning.unseen(readable)
         let clips = Array(pool.suffix(20))
-        guard clips.count >= (learning.adapterInstalled ? 5 : 1) else { return }
+        guard clips.count >= (learning.adapterInstalled ? Learning.newClipsToCheck : 1) else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
         let total = ClipStore.count
@@ -641,12 +632,18 @@ final class DictationEngine: ObservableObject {
             let accuracy = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
             await MainActor.run {
                 var state = Learning.load()
-                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter))
+                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter, tested: scores.count))
                 Learning.save(state)
                 self.learning = state
                 self.checkingLips = false
             }
         }
+    }
+
+    /// New dictations still needed before a tuned model can be checked. 0 means it can be checked now.
+    var clipsUntilCheck: Int {
+        guard learning.adapterInstalled else { return 0 }
+        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter(\.readable)).count)
     }
 
     func deleteLipData() {

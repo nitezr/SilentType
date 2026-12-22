@@ -293,4 +293,34 @@ final class LanguageTests: XCTestCase {
         let english = CleanupRequest(source: .speech, candidates: ["hello"], words: [], language: "en-US")
         XCTAssertFalse(CleanupPrompt.system(english).contains("Never translate"))
     }
+
+    private func clip(_ day: Double) -> LipClip {
+        LipClip(id: "\(day)", date: Date(timeIntervalSince1970: day * 86_400), frameCount: 50, label: "hi", silent: false)
+    }
+
+    func testReplacingATunedModelIsRecordedOnce() {
+        var state = LearningState()
+        let first = PersonalTraining(before: 0.2, after: 0.3, train: 42, test: 14)
+        XCTAssertTrue(state.note(first, installed: true))
+        XCTAssertEqual(state.lastTrainedClipCount, 56)
+        XCTAssertFalse(state.note(first, installed: true))
+        let second = PersonalTraining(before: 0.25, after: 0.4, train: 90, test: 89, total: 92,
+                                      trainedThrough: Date(timeIntervalSince1970: 3 * 86_400), version: "b")
+        XCTAssertTrue(state.note(second, installed: true))
+        XCTAssertFalse(state.note(second, installed: true))
+        XCTAssertEqual(state.history.map(\.wordAccuracy), [0.3, 0.4])
+        XCTAssertEqual(state.lastTrainedClipCount, 92)
+        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)]).map(\.id), ["4.0"])
+        XCTAssertTrue(state.note(nil, installed: false))
+        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)]).count, 3)
+    }
+
+    func testOldLearningFileStillLoads() throws {
+        let old = #"{"adapterInstalled":true,"history":[{"adapter":true,"clips":56,"date":"2026-12-19T12:40:08Z","wordAccuracy":0.33}],"lastTrainedClipCount":2}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let state = try decoder.decode(LearningState.self, from: Data(old.utf8))
+        XCTAssertEqual(state.unseen([clip(1), clip(2), clip(3)]).count, 1)
+        XCTAssertNil(state.latest?.tested)
+    }
 }
