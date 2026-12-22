@@ -15,6 +15,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { LipEval.run() }
             return
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_CHECK"] != nil {
+            MainActor.assumeIsolated { TuneCheck.run() }
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -294,5 +298,44 @@ enum LipEval {
             let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
             print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))
         }
+    }
+}
+
+/// Development aid: checks that the trainer's network matches Core ML's on saved clips
+/// (`SILENTTYPE_TUNE_CHECK=1`), before and after learning, and prints how long each part takes.
+@MainActor
+enum TuneCheck {
+    static func run() {
+        do {
+            guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); return }
+            let start = Date()
+            func mark(_ what: String) { print(String(format: "%6.1fs  %@", Date().timeIntervalSince(start), what)) }
+            let general = try CoreMLLipNetwork(folder: folder)
+            guard let pieces = PieceEncoder(tokens: general.tokens) else { print("unknown vocabulary"); return }
+            let trainer = try LipTrainer(folder: folder)
+            mark("loaded")
+            var samples: [(MouthClip, LipTrainer.Sample)] = []
+            for clip in ClipStore.all().filter(\.readable) where [225, 238, 263, 90].contains(clip.frameCount) {
+                guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                      let tokens = pieces.encode(clip.label) else { continue }
+                samples.append((input, try trainer.sample(input, tokens: tokens)))
+                mark("front-end \(clip.frameCount) frames, \(tokens.count) pieces")
+            }
+            for (input, sample) in samples {
+                mark("general: difference \(try trainer.difference(sample, input, general)), loss \(try trainer.loss(sample))")
+            }
+            for round in 1...4 {
+                for (_, sample) in samples { mark("round \(round): loss \(try trainer.learn(sample))") }
+            }
+            let tuned = FileManager.default.temporaryDirectory.appendingPathComponent("tune-check/LipEncoder.mlmodelc")
+            try? FileManager.default.createDirectory(at: tuned.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try trainer.save(to: tuned)
+            mark("saved")
+            let personal = try CoreMLLipNetwork(folder: folder, personalEncoder: tuned.deletingLastPathComponent())
+            for (input, sample) in samples {
+                mark("tuned: difference \(try trainer.difference(sample, input, personal)), from general \(try trainer.difference(sample, input, general)), loss \(try trainer.loss(sample))")
+            }
+            try? FileManager.default.removeItem(at: tuned.deletingLastPathComponent())
+        } catch { print("failed: \(error)") }
     }
 }
