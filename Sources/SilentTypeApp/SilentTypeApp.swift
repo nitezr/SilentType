@@ -19,6 +19,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { TuneCheck.run() }
             return
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_NOW"] != nil {
+            Task.detached { await TuneNow.run() }
+            dispatchMain()
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_TRIAL"] != nil {
             TuneTrial.run()
             return
@@ -422,5 +426,25 @@ enum TuneTrial {
                 report("\(spec.trimmingCharacters(in: .whitespaces)) [better on \(wins), worse on \(losses), \(Int(Date().timeIntervalSince(start)))s]", scores)
             }
         } catch { print("failed: \(error)") }
+    }
+}
+
+/// Development aid: the same tuning as the Tune to my lips button, without the window
+/// (`SILENTTYPE_TUNE_NOW=1`). Installs the model if it's better, so point SILENTTYPE_HOME at a copy.
+enum TuneNow {
+    static func run() async {
+        do {
+            guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); exit(1) }
+            let start = Date()
+            let result = try await LipTuner.run(folder: folder, state: Learning.load(), busy: { false }) { _ in }
+            var state = Learning.load()
+            state.lastTuning = result
+            Learning.save(state)
+            print("done in \(Int(Date().timeIntervalSince(start)))s: \(result)")
+            exit(0)
+        } catch {
+            print("failed: \(error)")
+            exit(1)
+        }
     }
 }
