@@ -20,6 +20,7 @@
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
 - **Reading practice.** Read a short set of sentences aloud, made on your Mac from your own dictations and vocabulary, to give lip learning cleaner examples faster.
+- **Tunes itself to you, on your Mac.** One button on the Lip learning page trains the lip model on your own dictations in a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
 - **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
@@ -54,7 +55,7 @@ flowchart LR
 ```
 
 1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Learning:** every 25 dictations SilentType tests the lip model on your latest clips and shows the score, for example "reads you 64%".
+2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 64%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved. One in four dictations is always set aside for scoring.
 3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, and cleanup fixes look-alike words using your vocabulary and screen.
 
 | Model | Job | Runs on |
@@ -119,7 +120,7 @@ scripts/build-app.sh --install
 
 | Folder | Contents |
 |---|---|
-| `Sources/LipReader` | Mouth tracking, Core ML networks, beam search |
+| `Sources/LipReader` | Mouth tracking, Core ML networks, beam search, on-device tuning |
 | `Sources/SilentKit` | Settings, vocabulary, history, cleanup engines |
 | `Sources/SilentTypeApp` | The menu bar app |
 | `Sources/silenttype` | Command-line tool and MCP server |
@@ -128,7 +129,6 @@ scripts/build-app.sh --install
 ## Roadmap
 
 - Whisper mode: combine lips with a quiet whisper for higher accuracy
-- Personal tuning: adapt the model to your face in a few minutes
 - More languages, starting with Hindi and Hinglish
 
 ## Inspired by
