@@ -252,7 +252,7 @@ public final class LipTrainer {
             for k in 0..<d { prefix[i * d + k] = embedding[id * d + k] * scale + decoderPositions[i * d + k] }
         }
         feeds[g.prefix] = data(prefix, [g.tokens, d])
-        feeds[g.targets] = data((0..<g.tokens).map { Int32($0 < target.count ? target[$0] : 0) }, [g.tokens])
+        feeds[g.targets] = data(ids: (0..<g.tokens).map { Int32($0 < target.count ? target[$0] : 0) })
         feeds[g.targetMask] = data((0..<g.tokens).map { $0 < target.count ? 1 : 0 }, [g.tokens])
         for (name, tensor) in g.adapter { feeds[tensor] = data(adapter[name]!.values, adapter[name]!.shape) }
         return feeds
@@ -488,9 +488,12 @@ public final class LipTrainer {
         return made
     }
 
-    private func data<T>(_ values: [T], _ shape: [Int]) -> MPSGraphTensorData {
-        let bytes = values.withUnsafeBytes { Data($0) }
-        return MPSGraphTensorData(device: device, data: bytes, shape: shape.map { NSNumber(value: $0) }, dataType: T.self == Int32.self ? .int32 : .float32)
+    private func data(_ values: [Float], _ shape: [Int]) -> MPSGraphTensorData {
+        MPSGraphTensorData(device: device, data: values.withUnsafeBytes { Data($0) }, shape: shape.map { NSNumber(value: $0) }, dataType: .float32)
+    }
+
+    private func data(ids values: [Int32]) -> MPSGraphTensorData {
+        MPSGraphTensorData(device: device, data: values.withUnsafeBytes { Data($0) }, shape: [NSNumber(value: values.count)], dataType: .int32)
     }
 
     private func read(_ tensor: MPSGraphTensorData, count: Int) -> [Float] {
