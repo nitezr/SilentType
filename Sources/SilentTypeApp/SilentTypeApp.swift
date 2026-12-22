@@ -19,6 +19,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { TuneCheck.run() }
             return
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_TRIAL"] != nil {
+            TuneTrial.run()
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -342,6 +346,81 @@ enum TuneCheck {
                 mark("tuned: difference \(try trainer.difference(sample, input, personal)), from general \(try trainer.difference(sample, input, general)), loss \(try trainer.loss(sample))")
             }
             try? FileManager.default.removeItem(at: tuned.deletingLastPathComponent())
+        } catch { print("failed: \(error)") }
+    }
+}
+
+/// Development aid for choosing tuning settings (`SILENTTYPE_TUNE_TRIAL="rounds=5 lr=3e-4 rank=4; rounds=10"`):
+/// for each set, tunes four times, each time leaving out a different quarter of the saved dictations,
+/// so every dictation is scored by a model that never learned from it. Installs nothing.
+enum TuneTrial {
+    static func run() {
+        do {
+            setvbuf(stdout, nil, _IOLBF, 0)
+            guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); return }
+            let general = try CoreMLLipNetwork(folder: folder)
+            guard let pieces = PieceEncoder(tokens: general.tokens) else { print("unknown vocabulary"); return }
+            let clips = ClipStore.all().filter { $0.readable && !$0.silent && $0.practice != true && $0.frameCount <= 512 }
+            var inputs: [String: MouthClip] = [:]
+            for c in clips { if let f = ClipStore.frames(c) { inputs[c.id] = ClipBuilder.clip(fromStored: f, count: c.frameCount) } }
+            // Repeated sentences share a quarter.
+            var quarter: [String: Int] = [:]
+            for (i, c) in clips.enumerated() where quarter[c.label.lowercased()] == nil { quarter[c.label.lowercased()] = i % 4 }
+
+            func score(_ network: CoreMLLipNetwork, _ test: [LipClip]) -> [String: Double] {
+                let reader = LipReader(network: network, tokens: network.tokens)
+                return Dictionary(uniqueKeysWithValues: test.compactMap { c in
+                    inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) }
+                })
+            }
+            // `later` leaves out what the model tuned on 19 December learned from.
+            let first = Set(clips.enumerated().filter { $0.offset < 56 && $0.offset % 4 != 3 }.map(\.element.id))
+            func report(_ name: String, _ scores: [String: Double]) {
+                let all = Array(scores.values), later = scores.filter { !first.contains($0.key) }.map(\.value)
+                print(String(format: "RESULT %@: all %.1f%% (%d), later %.1f%% (%d)", name, 100 * all.reduce(0, +) / Double(all.count), all.count,
+                             100 * later.reduce(0, +) / Double(later.count), later.count))
+            }
+            let base = score(general, clips)
+            report("general", base)
+            if let personal = DictationEngine.personalFolder() {
+                report("in use", score(try CoreMLLipNetwork(folder: folder, personalEncoder: personal), clips))
+            }
+
+            let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tune-trial", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            for spec in ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_TRIAL"]!.split(separator: ";") {
+                let values = Dictionary(uniqueKeysWithValues: spec.split(separator: " ").map { $0.split(separator: "=") }.map { (String($0[0]), Double($0[1])!) })
+                var options = LipTrainer.Options()
+                options.rank = Int(values["rank"] ?? Double(options.rank))
+                options.learningRate = Float(values["lr"] ?? Double(options.learningRate))
+                let rounds = Int(values["rounds"] ?? Double(LipTuner.rounds)), views = Int(values["views"] ?? 1)
+                let start = Date()
+                let trainer = try LipTrainer(folder: folder, options: options)
+                var samples: [String: [LipTrainer.Sample]] = [:]
+                for c in clips {
+                    guard let frames = ClipStore.frames(c), let tokens = pieces.encode(c.label) else { continue }
+                    samples[c.id] = try (0..<views).compactMap { v in
+                        try ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).map { try trainer.sample($0, tokens: tokens) }
+                    }
+                }
+                var scores: [String: Double] = [:]
+                for fold in 0..<4 {
+                    trainer.reset()
+                    var random = SeededRandom(seed: 1)
+                    let train = clips.filter { quarter[$0.label.lowercased()] != fold }.compactMap { samples[$0.id] }
+                    for _ in 0..<rounds {
+                        for s in train.shuffled(using: &random) { try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) }
+                    }
+                    let out = scratch.appendingPathComponent("\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+                    try trainer.save(to: out.appendingPathComponent("LipEncoder.mlmodelc"))
+                    let network = try CoreMLLipNetwork(folder: folder, personalEncoder: out)
+                    scores.merge(score(network, clips.filter { quarter[$0.label.lowercased()] == fold })) { a, _ in a }
+                    try? FileManager.default.removeItem(at: out)
+                }
+                let wins = scores.filter { $0.value > base[$0.key]! + 0.001 }.count, losses = scores.filter { $0.value < base[$0.key]! - 0.001 }.count
+                report("\(spec.trimmingCharacters(in: .whitespaces)) [better on \(wins), worse on \(losses), \(Int(Date().timeIntervalSince(start)))s]", scores)
+            }
         } catch { print("failed: \(error)") }
     }
 }
