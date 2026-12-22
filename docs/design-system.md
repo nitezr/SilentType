@@ -21,6 +21,7 @@ The main window follows a few rules so every page reads the same. The tokens liv
 | `body` | 13 | Page subtitles, plain text |
 | `help` | 12, secondary | What a setting does |
 | `caption` | 11 | Small labels |
+| `reading` | 24 medium | The sentence to read in reading practice, nowhere else |
 
 ## Components
 

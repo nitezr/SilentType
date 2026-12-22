@@ -615,7 +615,8 @@ final class DictationEngine: ObservableObject {
         // A tuned model is only scored on clips recorded after its training, so the number stays fair.
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
-        let pool = learning.unseen(readable)
+        // Practice sentences are known in advance and often repeat your dictations, so they'd flatter it.
+        let pool = learning.unseen(readable).filter { $0.practice != true }
         let clips = Array(pool.suffix(20))
         guard clips.count >= (learning.adapterInstalled ? Learning.newClipsToCheck : 1) else { return }
         checkingLips = true
@@ -643,7 +644,7 @@ final class DictationEngine: ObservableObject {
     /// New dictations still needed before a tuned model can be checked. 0 means it can be checked now.
     var clipsUntilCheck: Int {
         guard learning.adapterInstalled else { return 0 }
-        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter(\.readable)).count)
+        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true }).count)
     }
 
     func deleteLipData() {
@@ -666,6 +667,17 @@ final class DictationEngine: ObservableObject {
         let vocabulary = Vocabulary.load()
         let text = settings.removeFillers ? Fillers.remove(raw) : raw
         return SpokenFormatting.apply(vocabulary.apply(to: text, lips: false))
+    }
+
+    // MARK: Reading practice
+
+    /// Nothing is being dictated, so practice can use the camera and mic.
+    var isIdle: Bool { !recording && (phase == .idle || isFinished) }
+
+    /// What the voice model hears in a practice recording. nil when it can't listen right now.
+    func hear(_ samples: [Float], language: String) async -> String? {
+        guard speechReady else { return nil }
+        return try? await speech.transcribe(samples, language: language)
     }
 
     func copyLast() {

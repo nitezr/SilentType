@@ -409,6 +409,8 @@ struct LearningPage: View {
                 }
             }
 
+            PracticeCard(engine: engine)
+
             Card {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("How well it reads your lips").font(.headline)

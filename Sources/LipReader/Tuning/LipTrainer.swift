@@ -385,17 +385,16 @@ public final class LipTrainer {
         }
         let logits = try b.linear(decoder, "decoder_output_layer", b.norm(decoder, "decoder_after_norm", y))
 
-        // Cross-entropy with label smoothing, summed over the sentence.
-        let top = g.reductionMaximum(with: logits, axis: 1, name: nil)
-        let centred = g.subtraction(logits, top, name: nil)
-        let logp = g.subtraction(centred, g.logarithm(with: g.reductionSum(with: g.exponent(with: centred, name: nil), axis: 1, name: nil), name: nil), name: nil)
-        let hot = g.oneHot(withIndicesTensor: targets, depth: vocab, axis: 1, dataType: .float32, onValue: 1, offValue: 0, name: nil)
+        // Cross-entropy with label smoothing, summed over the sentence. Padding rows are flattened to
+        // zero, which stops their gradient and leaves each a fixed cost of log(vocab), taken off after.
         let share = Double(Self.smoothing) / Double(vocab - 1)
-        let picked = g.reductionSum(with: g.multiplication(hot, logp, name: nil), axis: 1, name: nil)
-        let spread = g.reductionSum(with: logp, axis: 1, name: nil)
-        let each = g.addition(g.multiplication(picked, b.number(1 - Double(Self.smoothing) - share), name: nil),
-                              g.multiplication(spread, b.number(share), name: nil), name: nil)
-        let loss = g.negative(with: g.reductionSum(with: g.multiplication(g.reshape(each, shape: [l], name: nil), targetMask, name: nil), axis: 0, name: nil), name: nil)
+        let labels = g.oneHot(withIndicesTensor: targets, depth: vocab, axis: 1, dataType: .float32,
+                              onValue: 1 - Double(Self.smoothing), offValue: share, name: nil)
+        let real = g.reshape(targetMask, shape: [l, 1], name: nil)
+        let total = g.softMaxCrossEntropy(g.multiplication(logits, real, name: nil), labels: labels, axis: 1, reuctionType: .sum, name: nil)
+        let padding = g.multiplication(g.reductionSum(with: g.subtraction(b.number(1), targetMask, name: nil), axis: 0, name: nil),
+                                       b.number(log(Double(vocab))), name: nil)
+        let loss = g.subtraction(total, padding, name: nil)
 
         let wanted = lora.keys.sorted()
         let found = g.gradients(of: loss, with: wanted.map { lora[$0]! }, name: nil)

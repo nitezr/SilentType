@@ -38,7 +38,7 @@ final class HeadMotion: @unchecked Sendable {
     /// Stops and returns what was recorded (empty if AirPods weren't in).
     func stop() -> [Sample] {
         if manager.isDeviceMotionActive { manager.stopDeviceMotionUpdates() }
-        lock.lock(); defer { lock.unlock() }
+        lock.lock(); defer { samples = []; lock.unlock() }   // never hand the same motion to a later clip
         return samples
     }
 
