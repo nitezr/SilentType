@@ -294,3 +294,47 @@ final class LanguageTests: XCTestCase {
         XCTAssertFalse(CleanupPrompt.system(english).contains("Never translate"))
     }
 }
+
+final class PracticeTests: XCTestCase {
+    func testLongDictationsBecomeReadableSentences() {
+        let long = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file?"
+        let parts = PracticeBuilder.sentences(long)
+        XCTAssertGreaterThanOrEqual(parts.count, 3)
+        for p in parts { XCTAssertTrue((4...16).contains(p.split(separator: " ").count), p) }
+        XCTAssertEqual(parts.last, "Can you send me the file?")
+        XCTAssertEqual(PracticeBuilder.key(parts.joined(separator: " ")), PracticeBuilder.key(long))
+    }
+
+    func testLeavesOutWhatTheLipModelCantLearn() {
+        for bad in ["The invoice is for 4500 rupees in total.", "Open github.com and check the page.",
+                    "Too short.", "no no no no no no no no", "मुझे कल सुबह फोन करना है", "Wir treffen uns morgen fr\u{FC}h im B\u{FC}ro."] {
+            XCTAssertEqual(PracticeBuilder.sentences(bad), [], bad)
+        }
+    }
+
+    func testVocabularyIsCoveredAndLeastPractisedComesFirst() {
+        let terms = ["Priya", "Lipflow", "GitHub", "Parakeet", "v2.0", "Ollama"]
+        let first = PracticeBuilder.lines(count: 6, dictations: [], terms: terms)
+        XCTAssertEqual(first.count, 6)
+        let words = first.filter { $0.source == .vocabulary }.map(\.text)
+        XCTAssertEqual(words.count, 2)
+        for t in ["Priya", "Lipflow", "GitHub", "Parakeet"] { XCTAssertTrue(words.joined().contains(t), t) }
+        let next = PracticeBuilder.lines(count: 6, dictations: [], terms: terms, practised: first.map(\.text))
+        XCTAssertTrue(next.first { $0.source == .vocabulary }!.text.contains("Ollama"))
+        XCTAssertTrue(Set(next.map(\.text)).isDisjoint(with: first.map(\.text)))
+    }
+
+    func testFillsTheSetAndNeverRepeatsWithinIt() {
+        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today"]
+        let practised = PracticeBuilder.everyday + ["Please review the pull request before lunch today."]
+        let lines = PracticeBuilder.lines(count: 20, dictations: said, terms: [], practised: practised)
+        XCTAssertEqual(lines.count, 20)
+        XCTAssertEqual(Set(lines.map { PracticeBuilder.key($0.text) }).count, 20)
+    }
+
+    func testOlderClipsStillLoad() throws {
+        let old = #"{"id":"a","date":"2026-12-19T06:00:00Z","frameCount":50,"label":"Hello there","silent":false}"#
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        XCTAssertNil(try d.decode(LipClip.self, from: Data(old.utf8)).practice)
+    }
+}

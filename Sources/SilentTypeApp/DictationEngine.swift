@@ -625,7 +625,8 @@ final class DictationEngine: ObservableObject {
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
         let pool = learning.adapterInstalled ? Array(readable.dropFirst(learning.lastTrainedClipCount)) : readable
-        let clips = Array(pool.suffix(20))
+        // Practice sentences are known in advance and often repeat your dictations, so they'd flatter it.
+        let clips = Array(pool.filter { $0.practice != true }.suffix(20))
         guard clips.count >= (learning.adapterInstalled ? 5 : 1) else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
@@ -669,6 +670,17 @@ final class DictationEngine: ObservableObject {
         let vocabulary = Vocabulary.load()
         let text = settings.removeFillers ? Fillers.remove(raw) : raw
         return SpokenFormatting.apply(vocabulary.apply(to: text, lips: false))
+    }
+
+    // MARK: Reading practice
+
+    /// Nothing is being dictated, so practice can use the camera and mic.
+    var isIdle: Bool { !recording && (phase == .idle || isFinished) }
+
+    /// What the voice model hears in a practice recording. nil when it can't listen right now.
+    func hear(_ samples: [Float], language: String) async -> String? {
+        guard speechReady else { return nil }
+        return try? await speech.transcribe(samples, language: language)
     }
 
     func copyLast() {

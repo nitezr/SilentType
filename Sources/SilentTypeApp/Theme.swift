@@ -61,6 +61,8 @@ enum Typo {
     static let body = Font.system(size: 13)
     static let help = Font.system(size: 12)
     static let caption = Font.system(size: 11)
+    /// Text to read aloud from a normal distance (reading practice only).
+    static let reading = Font.system(size: 24, weight: .medium)
 }
 
 extension Theme {

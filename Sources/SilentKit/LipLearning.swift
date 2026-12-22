@@ -11,6 +11,8 @@ public struct LipClip: Codable, Sendable, Identifiable {
     public var silent: Bool
     /// The language spoken (BCP-47). nil in older clips, which were all English.
     public var language: String?
+    /// True when the clip comes from reading practice, so the label is the exact sentence shown.
+    public var practice: Bool?
 
     /// True when the lip model can learn from this clip (it reads English only for now).
     public var readable: Bool { Languages.lipsRead(language ?? Languages.english) }
@@ -49,11 +51,11 @@ public enum ClipStore {
     public static let frameRange = 12...(25 * 20)
 
     @discardableResult
-    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil) -> LipClip? {
+    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false) -> LipClip? {
         let side = LipClip.side
         guard frameRange.contains(frameCount), frames.count == frameCount * side * side,
               !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language)
+        let clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language, practice: practice ? true : nil)
         do {
             try FileManager.default.createDirectory(at: Store.clipsFolder, withIntermediateDirectories: true)
             try Data(frames).write(to: framesURL(clip.id), options: .atomic)
@@ -72,6 +74,12 @@ public enum ClipStore {
         guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
         clip.label = label
         try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
+    }
+
+    public static func delete(_ id: String) {
+        for url in [framesURL(id), labelURL(id), Store.clipsFolder.appendingPathComponent("\(id).motion")] {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     public static func all() -> [LipClip] {

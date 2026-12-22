@@ -1,7 +1,7 @@
 """Tune the lip model to one person's face with a small LoRA add-on, then measure the effect.
 
 Reads SilentType's saved mouth clips (~/Library/Application Support/SilentType/LipClips), keeps
-every 4th clip aside as a test set, scores the general model on it, trains LoRA layers on the
+every 4th dictation aside as a test set (reading practice is only ever trained on), scores the general model on it, trains LoRA layers on the
 encoder with the rest, scores again, and writes the merged weights for export_coreml.py.
 
     python train_personal.py --auto-avsr auto_avsr --checkpoint auto_avsr_vsr_lrs3.pth --out personal.pth
@@ -85,8 +85,21 @@ def load_clips():
         x = torch.from_numpy(((a - MEAN) / STD).copy()).unsqueeze(1)  # T,1,88,88
         label = normalise_label(meta["label"])
         if label:
-            items.append({"x": x, "label": label})
+            items.append({"x": x, "label": label, "practice": bool(meta.get("practice"))})
     return items
+
+
+def split(clips):
+    """Every 4th dictation is held out. Practice clips only train, and one that shares its sentence
+    with a held-out dictation is left out, so the score stays honest."""
+    said = [c for c in clips if not c["practice"]]
+    test = said[3::4]
+    held = [f" {c['label']} " for c in test]
+    def shared(c):
+        mine = f" {c['label']} "
+        return any(mine in h or h in mine for h in held)
+    train = [c for i, c in enumerate(said) if i % 4 != 3]
+    return train + [c for c in clips if c["practice"] and not shared(c)], test
 
 
 def main():
@@ -123,9 +136,8 @@ def main():
         p.requires_grad = False
 
     clips = load_clips()
-    test = clips[3::4]
-    train = [c for i, c in enumerate(clips) if i % 4 != 3]
-    print(f"{len(clips)} clips: {len(train)} to train, {len(test)} to test", flush=True)
+    train, test = split(clips)
+    print(f"{len(clips)} clips: {len(train)} to train ({sum(c['practice'] for c in train)} from practice), {len(test)} to test", flush=True)
 
     with torch.no_grad():  # the visual front-end stays frozen, so run it once
         for c in clips:

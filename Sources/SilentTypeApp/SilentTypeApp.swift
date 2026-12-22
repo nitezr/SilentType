@@ -245,6 +245,12 @@ enum PillSnapshots {
         let engine = DictationEngine()
         save(LearningPage(engine: engine).padding(24).frame(width: 760).background(Color(nsColor: .windowBackgroundColor)),
              dir.appendingPathComponent("lip-learning.png"))
+        let lines = PracticeBuilder.lines(count: 20, dictations: [], terms: ["SilentType", "Priya"])
+        for (name, phase) in [("ready", PracticeSession.Phase.ready), ("reading", .reading), ("again", .again(.different)), ("done", .done)] {
+            let practice = PracticeSession(engine: engine, lines: lines, showing: phase, mouth: sampleMouth())
+            save(PracticeSheet(session: practice, close: {}).background(Color(nsColor: .windowBackgroundColor)),
+                 dir.appendingPathComponent("practice-\(name).png"))
+        }
     }
 
     private static func save<V: View>(_ view: V, _ url: URL) {
