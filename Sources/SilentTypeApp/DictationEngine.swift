@@ -42,6 +42,10 @@ final class DictationEngine: ObservableObject {
     @Published var settings = SilentKit.Settings.load()
     @Published private(set) var learning = Learning.load()
     @Published private(set) var checkingLips = false
+    /// Set while the lip model is being tuned to you.
+    @Published private(set) var tuning: TuningProgress?
+    @Published private(set) var tuningProblem: String?
+    private var tuningTask: Task<Void, Never>?
     /// Your words so far, shown in the pill while you talk.
     @Published private(set) var draft = ""
     @Published private(set) var stats = UsageStats.load()
@@ -190,7 +194,7 @@ final class DictationEngine: ObservableObject {
         }
     }
 
-    static func lipModelFolder() -> URL? {
+    nonisolated static func lipModelFolder() -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let env = ProcessInfo.processInfo.environment["SILENTTYPE_MODELS"] { candidates.append(URL(fileURLWithPath: env)) }
@@ -276,20 +280,11 @@ final class DictationEngine: ObservableObject {
         return FileManager.default.fileExists(atPath: dir.appendingPathComponent("LipEncoder.mlmodelc").path) ? dir : nil
     }
 
-    /// Records a newly installed personal model once, with the score it got on clips it never
-    /// trained on (Personal/training.json, written by scripts/train_personal.py).
+    /// Records a newly installed or replaced personal model once, with the score it got on clips it
+    /// never trained on (Personal/training.json, written by LipTuner).
     private func notePersonalModel(installed: Bool) {
         var state = Learning.load()
-        guard installed != state.adapterInstalled else { return }
-        state.adapterInstalled = installed
-        if installed, let dir = Self.personalFolder(),
-           let data = try? Data(contentsOf: dir.appendingPathComponent("training.json")),
-           let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let after = info["after"] as? Double {
-            let clips = ((info["train"] as? Int) ?? 0) + ((info["test"] as? Int) ?? 0)
-            state.lastTrainedClipCount = clips
-            state.history.append(LipReadiness(date: Date(), clips: clips, wordAccuracy: after, adapter: true))
-        }
+        guard state.note(Self.personalFolder().flatMap(PersonalTraining.load), installed: installed) else { return }
         Learning.save(state)
         learning = state
     }
@@ -624,9 +619,10 @@ final class DictationEngine: ObservableObject {
         // A tuned model is only scored on clips recorded after its training, so the number stays fair.
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
-        let pool = learning.adapterInstalled ? Array(readable.dropFirst(learning.lastTrainedClipCount)) : readable
+        // Practice sentences are known in advance and often repeat your dictations, so they'd flatter it.
+        let pool = learning.unseen(readable).filter { $0.practice != true }
         let clips = Array(pool.suffix(20))
-        guard clips.count >= (learning.adapterInstalled ? 5 : 1) else { return }
+        guard clips.count >= (learning.adapterInstalled ? Learning.newClipsToCheck : 1) else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
         let total = ClipStore.count
@@ -641,12 +637,57 @@ final class DictationEngine: ObservableObject {
             let accuracy = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
             await MainActor.run {
                 var state = Learning.load()
-                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter))
+                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter, tested: scores.count))
                 Learning.save(state)
                 self.learning = state
                 self.checkingLips = false
             }
         }
+    }
+
+    /// Tunes the lip model to you with every dictation saved so far. Runs on this Mac only.
+    func tuneLips() {
+        guard tuningTask == nil, let folder = Self.lipModelFolder() else { return }
+        tuningProblem = nil
+        tuning = TuningProgress(step: "Getting ready", done: 0)
+        let state = learning
+        tuningTask = Task.detached(priority: .utility) { [weak self] in
+            // Keeps the Mac from sleeping halfway, even when the screen is off.
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Tuning the lip model")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            let outcome: Result<TuningResult, Error>
+            do {
+                outcome = .success(try await LipTuner.run(folder: folder, state: state) {
+                    await MainActor.run { [weak self] in self?.recording ?? false }
+                } progress: { p in
+                    Task { @MainActor [weak self] in if self?.tuning != nil { self?.tuning = p } }
+                })
+            } catch { outcome = .failure(error) }
+            await self?.finishTuning(outcome)
+        }
+    }
+
+    func cancelTuning() { tuningTask?.cancel() }
+
+    private func finishTuning(_ outcome: Result<TuningResult, Error>) {
+        tuning = nil
+        tuningTask = nil
+        switch outcome {
+        case .success(let result):
+            var state = Learning.load()
+            state.lastTuning = result
+            Learning.save(state)
+            learning = state
+            if result.kept { loadLipModel() }
+        case .failure(let error):
+            if !(error is CancellationError) { tuningProblem = error.localizedDescription }
+        }
+    }
+
+    /// New dictations still needed before a tuned model can be checked. 0 means it can be checked now.
+    var clipsUntilCheck: Int {
+        guard learning.adapterInstalled else { return 0 }
+        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true }).count)
     }
 
     func deleteLipData() {
@@ -669,6 +710,17 @@ final class DictationEngine: ObservableObject {
         let vocabulary = Vocabulary.load()
         let text = settings.removeFillers ? Fillers.remove(raw) : raw
         return SpokenFormatting.apply(vocabulary.apply(to: text, lips: false))
+    }
+
+    // MARK: Reading practice
+
+    /// Nothing is being dictated, so practice can use the camera and mic.
+    var isIdle: Bool { !recording && (phase == .idle || isFinished) }
+
+    /// What the voice model hears in a practice recording. nil when it can't listen right now.
+    func hear(_ samples: [Float], language: String) async -> String? {
+        guard speechReady else { return nil }
+        return try? await speech.transcribe(samples, language: language)
     }
 
     func copyLast() {

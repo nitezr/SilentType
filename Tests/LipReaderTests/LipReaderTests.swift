@@ -54,3 +54,20 @@ final class BeamSearchTests: XCTestCase {
         XCTAssertEqual(results.first?.text, "hi")
     }
 }
+
+final class PieceEncoderTests: XCTestCase {
+    /// The real vocabulary is part of the downloaded model, so this runs only where it's installed.
+    func testSplitsLikeSentencePiece() throws {
+        let vocab = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/SilentType/Models/vocab.txt")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: vocab.path), "lip model not installed")
+        let encoder = try XCTUnwrap(PieceEncoder(tokens: TokenTable(contentsOf: vocab)))
+        XCTAssertEqual(encoder.encode("To test it, open models then AI processing."), [4635, 4566, 2743, 3354, 3146, 4580, 544, 215, 3685, 244])
+        XCTAssertEqual(encoder.encode("I\u{2019}m waiting eagerly to reach 200"), [2550, 2, 309, 4877, 1777, 308, 4635, 3820, 518])
+        XCTAssertNil(encoder.encode("…"))
+    }
+
+    func testNormalise() {
+        XCTAssertEqual(PieceEncoder.normalise("It’s  fine, café 9!"), "IT'S FINE CAF 9")
+    }
+}

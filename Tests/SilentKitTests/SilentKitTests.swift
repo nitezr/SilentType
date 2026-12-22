@@ -293,4 +293,111 @@ final class LanguageTests: XCTestCase {
         let english = CleanupRequest(source: .speech, candidates: ["hello"], words: [], language: "en-US")
         XCTAssertFalse(CleanupPrompt.system(english).contains("Never translate"))
     }
+
+    private func clip(_ day: Double) -> LipClip {
+        LipClip(id: "\(day)", date: Date(timeIntervalSince1970: day * 86_400), frameCount: 50, label: "hi", silent: false)
+    }
+
+    func testReplacingATunedModelIsRecordedOnce() {
+        var state = LearningState()
+        let first = PersonalTraining(before: 0.2, after: 0.3, train: 42, test: 14)
+        XCTAssertTrue(state.note(first, installed: true))
+        XCTAssertEqual(state.lastTrainedClipCount, 56)
+        XCTAssertFalse(state.note(first, installed: true))
+        let second = PersonalTraining(before: 0.25, after: 0.4, train: 90, test: 89, total: 92,
+                                      trainedThrough: Date(timeIntervalSince1970: 3 * 86_400), version: "b")
+        XCTAssertTrue(state.note(second, installed: true))
+        XCTAssertFalse(state.note(second, installed: true))
+        XCTAssertEqual(state.history.map(\.wordAccuracy), [0.3, 0.4])
+        XCTAssertEqual(state.lastTrainedClipCount, 92)
+        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)].filter { !$0.heldOut || $0.date > state.trainedThrough! }).map(\.id), ["4.0"])
+        XCTAssertTrue(state.note(nil, installed: false))
+        XCTAssertEqual(state.unseen([clip(2), clip(3), clip(4)]).count, 3)
+    }
+
+    func testOldLearningFileStillLoads() throws {
+        let old = #"{"adapterInstalled":true,"history":[{"adapter":true,"clips":56,"date":"2026-12-19T12:40:08Z","wordAccuracy":0.33}],"lastTrainedClipCount":2}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let state = try decoder.decode(LearningState.self, from: Data(old.utf8))
+        XCTAssertEqual(state.unseen([clip(1), clip(2), clip(3)]).count, 1)
+        XCTAssertNil(state.latest?.tested)
+    }
+}
+
+final class PracticeTests: XCTestCase {
+    func testLongDictationsBecomeReadableSentences() {
+        let long = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file?"
+        let parts = PracticeBuilder.sentences(long)
+        XCTAssertGreaterThanOrEqual(parts.count, 3)
+        for p in parts { XCTAssertTrue((4...16).contains(p.split(separator: " ").count), p) }
+        XCTAssertEqual(parts.last, "Can you send me the file?")
+        XCTAssertEqual(PracticeBuilder.key(parts.joined(separator: " ")), PracticeBuilder.key(long))
+    }
+
+    func testLeavesOutWhatTheLipModelCantLearn() {
+        for bad in ["The invoice is for 4500 rupees in total.", "Open github.com and check the page.",
+                    "Too short.", "no no no no no no no no", "I said that that one is fine.", "मुझे कल सुबह फोन करना है", "Wir treffen uns morgen fr\u{FC}h im B\u{FC}ro."] {
+            XCTAssertEqual(PracticeBuilder.sentences(bad), [], bad)
+        }
+    }
+
+    func testVocabularyIsCoveredAndLeastPractisedComesFirst() {
+        let terms = ["Priya", "Lipflow", "GitHub", "Parakeet", "v2.0", "Ollama"]
+        let first = PracticeBuilder.lines(count: 6, dictations: [], terms: terms)
+        XCTAssertEqual(first.count, 6)
+        let words = first.filter { $0.source == .vocabulary }.map(\.text)
+        XCTAssertEqual(words.count, 2)
+        for t in ["Priya", "Lipflow", "GitHub", "Parakeet"] { XCTAssertTrue(words.joined().contains(t), t) }
+        let next = PracticeBuilder.lines(count: 6, dictations: [], terms: terms, practised: first.map(\.text))
+        XCTAssertTrue(next.first { $0.source == .vocabulary }!.text.contains("Ollama"))
+        XCTAssertTrue(Set(next.map(\.text)).isDisjoint(with: first.map(\.text)))
+    }
+
+    func testFillsTheSetAndNeverRepeatsWithinIt() {
+        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today"]
+        let practised = PracticeBuilder.everyday + ["Please review the pull request before lunch today."]
+        let lines = PracticeBuilder.lines(count: 20, dictations: said, terms: [], practised: practised)
+        XCTAssertEqual(lines.count, 20)
+        XCTAssertEqual(Set(lines.map { PracticeBuilder.key($0.text) }).count, 20)
+    }
+
+    func testSomeoneNewGetsAFullSet() {
+        for s in PracticeBuilder.everyday { XCTAssertTrue(PracticeBuilder.suitable(s), s) }
+        let lines = PracticeBuilder.lines(count: 60, dictations: [], terms: [])
+        XCTAssertEqual(Set(lines.map(\.text)).count, 60)
+    }
+
+    func testOlderClipsStillLoad() throws {
+        let old = #"{"id":"a","date":"2026-12-19T06:00:00Z","frameCount":50,"label":"Hello there","silent":false}"#
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        XCTAssertNil(try d.decode(LipClip.self, from: Data(old.utf8)).practice)
+    }
+
+    func testTuningNeverLearnsFromTestSentences() {
+        var clips = (0..<200).map { i in
+            LipClip(id: UUID().uuidString, date: Date(timeIntervalSince1970: Double(i)), frameCount: 50, label: "sentence \(i % 60)", silent: false)
+        }
+        clips += (0..<60).map { i in
+            var c = LipClip(id: UUID().uuidString, date: Date(), frameCount: 50, label: "Sentence \(i).", silent: false)
+            c.practice = true
+            return c
+        }
+        let plan = TuningPlan(clips: clips)
+        XCTAssertTrue((20...80).contains(plan.test.count), "about a quarter is set aside")
+        XCTAssertTrue(plan.test.allSatisfy { $0.practice != true })
+        let asked = Set(plan.test.map { Learning.words($0.label) })
+        XCTAssertTrue(plan.train.allSatisfy { !asked.contains(Learning.words($0.label)) })
+        XCTAssertFalse(TuningPlan(clips: Array(clips.prefix(6))).ready)
+    }
+
+    func testOnlyABetterTunedModelIsKept() {
+        func kept(_ general: Double, _ tuned: Double, _ previous: Double? = nil, _ same: Double? = nil) -> Bool {
+            TuningResult(date: Date(), learnedFrom: 60, sentences: 20, general: general, tuned: tuned, previous: previous, tunedOnSame: same).kept
+        }
+        XCTAssertTrue(kept(0.3, 0.4))
+        XCTAssertFalse(kept(0.3, 0.3))
+        XCTAssertFalse(kept(0.3, 0.4, 0.45, 0.4))
+        XCTAssertTrue(kept(0.3, 0.4, 0.4, 0.4))
+    }
 }

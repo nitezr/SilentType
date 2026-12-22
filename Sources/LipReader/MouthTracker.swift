@@ -132,16 +132,20 @@ public struct ClipBuilder: Sendable {
         return (out, count)
     }
 
-    /// Turns stored 96×96 frames (25 fps) back into lip-model input.
-    public static func clip(fromStored frames: [UInt8], count: Int) -> MouthClip? {
-        let full = MouthCrop.side, side = MouthClip.side, offset = (full - side) / 2
+    /// Turns stored 96×96 frames (25 fps) back into lip-model input. `view` 0 is what the reader sees;
+    /// others shift the crop a few pixels and mirror every second one, as extra pictures to learn from.
+    public static func clip(fromStored frames: [UInt8], count: Int, view: Int = 0) -> MouthClip? {
+        let full = MouthCrop.side, side = MouthClip.side, middle = (full - side) / 2
+        let shifts = [(0, 0), (-3, 2), (3, -2), (2, 3), (-2, -3), (4, 0), (0, -4), (-4, 1)]
+        let (dx, dy) = shifts[view % shifts.count]
+        let left = middle + dx, topRow = middle + dy, mirrored = view % 2 == 1
         guard count > 0, frames.count == count * full * full else { return nil }
         var pixels = [Float](repeating: 0, count: count * side * side)
         for i in 0..<count {
             let src = i * full * full, dst = i * side * side
             for y in 0..<side {
-                let row = src + (y + offset) * full + offset
-                for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + side - 1 - x]) / 255 - mean) / std }
+                let row = src + (y + topRow) * full + left
+                for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + (mirrored ? x : side - 1 - x)]) / 255 - mean) / std }
             }
         }
         return MouthClip(pixels: pixels, frameCount: count)

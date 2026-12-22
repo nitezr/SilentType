@@ -11,9 +11,17 @@ public struct LipClip: Codable, Sendable, Identifiable {
     public var silent: Bool
     /// The language spoken (BCP-47). nil in older clips, which were all English.
     public var language: String?
+    /// True when the clip comes from reading practice, so the label is the exact sentence shown.
+    public var practice: Bool?
 
     /// True when the lip model can learn from this clip (it reads English only for now).
     public var readable: Bool { Languages.lipsRead(language ?? Languages.english) }
+
+    /// Set aside for scoring: the same quarter of real dictations every time, picked by id.
+    public var heldOut: Bool {
+        guard practice != true else { return false }
+        return id.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 } >> 32 % 4 == 0
+    }
 
     public static let side = 96
 }
@@ -25,12 +33,15 @@ public struct LipReadiness: Codable, Sendable, Equatable {
     /// 0–1: share of words the lip model gets right by itself.
     public var wordAccuracy: Double
     public var adapter: Bool
+    /// How many dictations this score was measured on. nil in older checks.
+    public var tested: Int?
 
-    public init(date: Date, clips: Int, wordAccuracy: Double, adapter: Bool) {
+    public init(date: Date, clips: Int, wordAccuracy: Double, adapter: Bool, tested: Int? = nil) {
         self.date = date
         self.clips = clips
         self.wordAccuracy = wordAccuracy
         self.adapter = adapter
+        self.tested = tested
     }
 }
 
@@ -38,9 +49,115 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var history: [LipReadiness] = []
     public var lastTrainedClipCount = 0
     public var adapterInstalled = false
+    /// The tuned model learned from clips up to this date. nil for models installed before this was recorded.
+    public var trainedThrough: Date?
+    /// Which tuned model is installed (training.json's `version`), so a replacement is noticed.
+    public var adapterVersion: String?
+    /// How the last tuning went, whether or not its model was kept.
+    public var lastTuning: TuningResult?
 
     public init() {}
     public var latest: LipReadiness? { history.last }
+
+    /// The clips a fair check may use: ones the installed tuned model never learned from.
+    /// `clips` must be oldest first and readable by the lip model.
+    public func unseen(_ clips: [LipClip]) -> [LipClip] {
+        guard adapterInstalled else { return clips }
+        if let trainedThrough { return clips.filter { $0.date > trainedThrough || $0.heldOut } }
+        return Array(clips.dropFirst(lastTrainedClipCount))
+    }
+
+    /// Records the tuned model that is now installed. Returns false if nothing changed.
+    public mutating func note(_ training: PersonalTraining?, installed: Bool) -> Bool {
+        guard installed != adapterInstalled || (installed && training?.version != adapterVersion) else { return false }
+        adapterInstalled = installed
+        adapterVersion = installed ? training?.version : nil
+        trainedThrough = installed ? training?.trainedThrough : nil
+        lastTrainedClipCount = installed ? (training?.clips ?? 0) : 0
+        if installed, let training {
+            history.append(LipReadiness(date: Date(), clips: training.clips, wordAccuracy: training.after,
+                                        adapter: true, tested: training.test))
+        }
+        return true
+    }
+}
+
+/// One tuning, scored on real dictations none of the compared models learned from.
+public struct TuningResult: Codable, Sendable, Equatable {
+    public var date: Date
+    /// Dictations it learned from, and sentences every model was scored on.
+    public var learnedFrom: Int
+    public var sentences: Int
+    public var general: Double
+    public var tuned: Double
+    /// The model in use before, on the sentences it hadn't learned from, next to the new one on those same sentences.
+    public var previous: Double?
+    public var tunedOnSame: Double?
+    /// False when the new model wasn't better, so the one in use was kept.
+    public var kept: Bool
+
+    public init(date: Date, learnedFrom: Int, sentences: Int, general: Double, tuned: Double, previous: Double? = nil, tunedOnSame: Double? = nil) {
+        self.date = date
+        self.learnedFrom = learnedFrom
+        self.sentences = sentences
+        self.general = general
+        self.tuned = tuned
+        self.previous = previous
+        self.tunedOnSame = tunedOnSame
+        // A tie with the general model isn't worth switching for; a tie with the last tuned one is,
+        // because the new one has seen more of you.
+        kept = tuned > general && (tunedOnSame ?? 1) >= (previous ?? 0)
+    }
+}
+
+/// Which clips a tuning learns from and which it is scored on.
+public struct TuningPlan: Sendable {
+    public static let minimumTraining = 20
+    public static let minimumTest = 5
+
+    public var train: [LipClip]
+    public var test: [LipClip]
+    public var ready: Bool { train.count >= Self.minimumTraining && test.count >= Self.minimumTest }
+
+    /// `clips` oldest first. One in four real dictations is set aside for good, so no model tuned in
+    /// the app ever learns from it. Practice sentences are only for learning.
+    public init(clips: [LipClip]) {
+        let usable = clips.filter { $0.readable && !$0.silent && $0.frameCount <= 512 }
+        test = usable.filter { $0.heldOut }
+        let asked = Set(test.map { Learning.words($0.label) })
+        train = usable.filter { !$0.heldOut && !asked.contains(Learning.words($0.label)) }
+    }
+}
+
+/// Personal/training.json, saved next to a tuned model.
+public struct PersonalTraining: Codable, Sendable, Equatable {
+    /// Share of words right before and after tuning, on sentences the scored model never trained on.
+    public var before: Double
+    public var after: Double
+    public var train: Int
+    public var test: Int
+    /// Clips collected when it was trained. Older files only have train and test, which add up to it.
+    public var total: Int?
+    public var trainedThrough: Date?
+    public var version: String?
+
+    public var clips: Int { total ?? train + test }
+
+    public init(before: Double, after: Double, train: Int, test: Int, total: Int? = nil, trainedThrough: Date? = nil, version: String? = nil) {
+        self.before = before
+        self.after = after
+        self.train = train
+        self.test = test
+        self.total = total
+        self.trainedThrough = trainedThrough
+        self.version = version
+    }
+
+    public static func load(from folder: URL) -> PersonalTraining? {
+        Store.load(PersonalTraining.self, from: folder.appendingPathComponent("training.json"))
+    }
+
+    public func save(in folder: URL) throws { try Store.save(self, to: folder.appendingPathComponent("training.json")) }
 }
 
 /// Stores clips on disk: `LipClips/<id>.json` (label) + `<id>.gray` (raw frames).
@@ -49,11 +166,11 @@ public enum ClipStore {
     public static let frameRange = 12...(25 * 20)
 
     @discardableResult
-    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil) -> LipClip? {
+    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false) -> LipClip? {
         let side = LipClip.side
         guard frameRange.contains(frameCount), frames.count == frameCount * side * side,
               !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language)
+        let clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language, practice: practice ? true : nil)
         do {
             try FileManager.default.createDirectory(at: Store.clipsFolder, withIntermediateDirectories: true)
             try Data(frames).write(to: framesURL(clip.id), options: .atomic)
@@ -72,6 +189,12 @@ public enum ClipStore {
         guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
         clip.label = label
         try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
+    }
+
+    public static func delete(_ id: String) {
+        for url in [framesURL(id), labelURL(id), Store.clipsFolder.appendingPathComponent("\(id).motion")] {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     public static func all() -> [LipClip] {
@@ -120,6 +243,8 @@ public enum ClipStore {
 public enum Learning {
     /// Rough number of dictations most people need before silent mode is usable.
     public static let typicalClipsNeeded = 150
+    /// A tuned model needs this many new dictations before it can be checked fairly.
+    public static let newClipsToCheck = 5
 
     public static func load() -> LearningState { Store.load(LearningState.self, from: Store.learningFile) ?? LearningState() }
     public static func save(_ s: LearningState) { try? Store.save(s, to: Store.learningFile) }
