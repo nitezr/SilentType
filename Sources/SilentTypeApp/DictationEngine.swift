@@ -360,7 +360,7 @@ final class DictationEngine: ObservableObject {
     }
 
     private func begin() {
-        guard phase == .idle || isFinished else { return }
+        guard !shortcutsPaused, phase == .idle || isFinished else { return }
         corrections.stop()
         resetWork?.cancel()
         let mode = settings.inputMode
@@ -716,6 +716,12 @@ final class DictationEngine: ObservableObject {
 
     /// Nothing is being dictated, so practice can use the camera and mic.
     var isIdle: Bool { !recording && (phase == .idle || isFinished) }
+
+    /// Stops any dictation and pauses the shortcuts, so only practice uses the camera and mic.
+    func startPractice() {
+        cancel()
+        shortcutsPaused = true
+    }
 
     /// What the voice model hears in a practice recording. nil when it can't listen right now.
     func hear(_ samples: [Float], language: String) async -> String? {

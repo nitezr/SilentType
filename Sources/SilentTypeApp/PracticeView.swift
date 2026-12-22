@@ -7,7 +7,7 @@ import SwiftUI
 /// saves the clip labelled with the exact sentence. The mic is only used to check that you read
 /// what was shown; audio is never kept.
 @MainActor
-final class PracticeSession: ObservableObject {
+final class PracticeSession: ObservableObject, Identifiable {
     enum Phase: Equatable {
         case ready, reading, checking, done
         /// The last reading wasn't saved.
@@ -47,6 +47,7 @@ final class PracticeSession: ObservableObject {
     private var framesSeen = 0
     private var open = false
     private var lastPress = Date.distantPast
+    private var spaceKey: Any?
     /// A reading that sounded different, kept in memory until you choose.
     private var held: Reading?
     private var lastClip: LipClip?
@@ -89,7 +90,14 @@ final class PracticeSession: ObservableObject {
     func start() {
         guard !open else { return }
         open = true
-        engine.shortcutsPaused = true
+        engine.startPractice()
+        // A plain Space isn't delivered to a SwiftUI keyboardShortcut in a sheet, so watch for it here.
+        spaceKey = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 49, event.window?.sheetParent != nil,
+                  event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) else { return event }
+            if !event.isARepeat { MainActor.assumeIsolated { self?.press() } }
+            return nil
+        }
         MediaControl.begin(engine.settings.mediaAction)
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
         do { try camera.start(deviceID: engine.settings.cameraID) } catch { phase = .again(.device(error.localizedDescription)) }
@@ -98,6 +106,8 @@ final class PracticeSession: ObservableObject {
     func stop() {
         guard open else { return }
         open = false
+        if let spaceKey { NSEvent.removeMonitor(spaceKey) }
+        spaceKey = nil
         if phase == .reading { _ = audio.stop(); _ = engine.headMotion.stop() }
         camera.stop()
         MediaControl.end()
@@ -109,7 +119,7 @@ final class PracticeSession: ObservableObject {
 
     /// Space: start reading, then finish.
     func press() {
-        // Holding Space down repeats the key; one press is one step.
+        // A double click is one step.
         guard open, Date().timeIntervalSince(lastPress) > 0.4 else { return }
         lastPress = Date()
         switch phase {
@@ -262,7 +272,6 @@ struct PracticeSheet: View {
             HStack(spacing: Space.s) {
                 Button(action: session.press) { Text(primary) }
                     .buttonStyle(PrimaryButtonStyle())
-                    .keyboardShortcut(.space, modifiers: [])
                     .disabled(session.phase == .checking)
                 if session.phase == .again(.different) {
                     Button("Keep it") { session.keepAnyway() }.buttonStyle(QuietButtonStyle())
@@ -333,7 +342,6 @@ struct PracticeSheet: View {
 struct PracticeCard: View {
     @ObservedObject var engine: DictationEngine
     @State private var session: PracticeSession?
-    @State private var showing = false
     @State private var count = 20
     @State private var done = (sentences: 0, seconds: 0.0)
     @State private var allowed = Permission.camera.isGranted && Permission.microphone.isGranted
@@ -350,10 +358,7 @@ struct PracticeCard: View {
                 }
                 HStack(spacing: Space.s) {
                     if allowed {
-                        Button("Start practice") {
-                            session = .make(engine: engine, count: count)
-                            showing = true
-                        }
+                        Button("Start practice") { session = .make(engine: engine, count: count) }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(!engine.isIdle)
                         PageTabs(items: [("20 sentences", 20), ("40", 40), ("60", 60)], selection: $count)
@@ -371,8 +376,10 @@ struct PracticeCard: View {
         }
         .onAppear(perform: refresh)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
-        .sheet(isPresented: $showing, onDismiss: { session = nil; refresh() }) {
-            if let session { PracticeSheet(session: session, close: { showing = false }) }
+        // `item:`, not `isPresented:`, which can open with no session yet: an invisible, empty sheet
+        // that blocks every click in the window.
+        .sheet(item: $session, onDismiss: refresh) { session in
+            PracticeSheet(session: session, close: { self.session = nil })
         }
     }
 
