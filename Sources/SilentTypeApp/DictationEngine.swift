@@ -78,7 +78,8 @@ final class DictationEngine: ObservableObject {
     /// Which engine hears each of your languages, for Settings ("Parakeet Ultra", "Apple speech").
     @Published private(set) var languageRoutes: [String: SpeechEngine.Route] = [:]
     static let tapThreshold: TimeInterval = 0.4
-    private var startedAt = Date()
+    /// When the last dictation began, or when SilentType opened.
+    private(set) var startedAt = Date()
     private var snapshot: ScreenSnapshot?
     private var cameraOn = false
     private var resetWork: DispatchWorkItem?
@@ -650,8 +651,11 @@ final class DictationEngine: ObservableObject {
         guard tuningTask == nil, let folder = Self.lipModelFolder() else { return }
         tuningProblem = nil
         tuning = TuningProgress(step: "Getting ready", done: 0)
-        let state = learning
-        tuningTask = Task.detached(priority: .utility) { [weak self] in
+        var state = Learning.load()
+        state.tuningStarted = Date()
+        Learning.save(state)
+        learning = state
+        tuningTask = Task.detached(priority: .utility) { [weak self, state] in
             // Keeps the Mac from sleeping halfway, even when the screen is off.
             let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Tuning the lip model")
             defer { ProcessInfo.processInfo.endActivity(activity) }

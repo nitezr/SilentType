@@ -55,6 +55,8 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var adapterVersion: String?
     /// How the last tuning went, whether or not its model was kept.
     public var lastTuning: TuningResult?
+    /// When the last tuning began, even if it was stopped or failed.
+    public var tuningStarted: Date?
 
     public init() {}
     public var latest: LipReadiness? { history.last }

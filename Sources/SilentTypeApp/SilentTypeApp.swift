@@ -39,6 +39,7 @@ enum SilentTypeMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = DictationEngine()
     private var overlay: Overlay?
+    private lazy var autoTuner = AutoTuner(engine: engine)
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var windows: [Screen: NSWindow] = [:]
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setUpMainMenu()
         setUpStatusItem()
         engine.activate()
+        autoTuner.start()
 
         // Pick up changes made by the `silenttype` command or an AI agent, and start the hotkey
         // as soon as Input Monitoring is granted.

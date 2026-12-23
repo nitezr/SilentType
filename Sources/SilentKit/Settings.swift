@@ -281,6 +281,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var liveDraft = true
     /// Watch your lips during voice dictation and keep small mouth clips to learn from.
     public var learnLips = true
+    /// Tune the lip model again every 24 hours when there are new clips to learn from.
+    public var autoTune = true
     /// Also record AirPods head motion next to each mouth clip (off by default).
     public var airpodsMotion = false
     /// Read the app and the text around your cursor so cleanup fits what you're writing.
@@ -349,6 +351,7 @@ public struct Settings: Codable, Equatable, Sendable {
         playSounds = v(.playSounds, d.playSounds)
         liveDraft = v(.liveDraft, d.liveDraft)
         learnLips = v(.learnLips, d.learnLips)
+        autoTune = v(.autoTune, d.autoTune)
         airpodsMotion = v(.airpodsMotion, d.airpodsMotion)
         screenContext = v(.screenContext, d.screenContext)
         showPreview = v(.showPreview, d.showPreview)
@@ -457,10 +460,11 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning":
+        case "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
+            case "autoTune": autoTune = b
             case "airpodsMotion": airpodsMotion = b
             case "screenContext": screenContext = b
             case "showPreview": showPreview = b
@@ -479,7 +483,7 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
-                                      "learnLips", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
+                                      "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
                                       "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]
 }

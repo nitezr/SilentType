@@ -391,6 +391,40 @@ final class PracticeTests: XCTestCase {
         XCTAssertFalse(TuningPlan(clips: Array(clips.prefix(6))).ready)
     }
 
+    func testDailyTuningWaitsForTheRightMoment() {
+        let now = Date(timeIntervalSince1970: 1_000_000), hour: TimeInterval = 3600
+        func clips(_ count: Int, at date: Date) -> [LipClip] {
+            (0..<count).map { LipClip(id: "clip-\($0)", date: date, frameCount: 50, label: "sentence number \($0)", silent: false) }
+        }
+        let saved = clips(80, at: now - 2 * hour)
+        func status(_ state: LearningState = LearningState(), _ clips: [LipClip]? = nil, on: Bool = true, power: Bool = true,
+                    used: Date? = now - hour) -> AutoTuning.Status {
+            AutoTuning.status(enabled: on, state: state, clips: { clips ?? saved }, pluggedIn: power, lastUsed: used, now: now)
+        }
+        func tuned(_ finished: Date?, started: Date?) -> LearningState {
+            var s = LearningState()
+            s.tuningStarted = started
+            s.lastTuning = finished.map { TuningResult(date: $0, learnedFrom: 60, sentences: 20, general: 0.3, tuned: 0.4) }
+            return s
+        }
+        XCTAssertEqual(status(), .ready)
+        XCTAssertEqual(status(on: false), .off)
+        XCTAssertEqual(status(power: false), .needsPower)
+        XCTAssertEqual(status(used: nil), .inUse)
+        XCTAssertEqual(status(used: now - 60), .inUse)
+        XCTAssertEqual(status(LearningState(), clips(4, at: now)), .needsDictations)
+        // Once a day, counting stopped and failed runs, and runs from before the start was recorded.
+        XCTAssertEqual(status(tuned(nil, started: now - hour)), .waiting(until: now + 23 * hour))
+        XCTAssertEqual(status(tuned(now - hour, started: nil)), .waiting(until: now + 23 * hour))
+        XCTAssertEqual(status(tuned(nil, started: now - 25 * hour)), .ready)
+        XCTAssertEqual(status(tuned(nil, started: now + 90 * hour)), .ready, "a wrong clock doesn't block it")
+        // Only when there's something new, including clips saved while the last one ran.
+        let old = clips(80, at: now - 30 * hour)
+        XCTAssertEqual(status(tuned(now - 25 * hour, started: now - 25.1 * hour)), .ready)
+        XCTAssertEqual(status(tuned(now - 25 * hour, started: now - 25.1 * hour), old), .nothingNew)
+        XCTAssertEqual(status(tuned(now - 29 * hour, started: now - 31 * hour), old), .ready)
+    }
+
     func testOnlyABetterTunedModelIsKept() {
         func kept(_ general: Double, _ tuned: Double, _ previous: Double? = nil, _ same: Double? = nil) -> Bool {
             TuningResult(date: Date(), learnedFrom: 60, sentences: 20, general: general, tuned: tuned, previous: previous, tunedOnSame: same).kept
