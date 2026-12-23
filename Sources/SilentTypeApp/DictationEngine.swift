@@ -102,6 +102,13 @@ final class DictationEngine: ObservableObject {
         hotkey.onCombo = { [weak self] id in self?.combo(id) }
         loadSpeech()
         loadLipModel()
+        prepareCamera()
+    }
+
+    /// Sets the camera up ahead of the next dictation. It stays off until you dictate.
+    private func prepareCamera() {
+        guard settings.learnLips || settings.inputMode != .voice, Permission.camera.isGranted else { return }
+        camera.prepare(deviceID: settings.cameraID)
     }
 
     var hotkeyRunning: Bool { hotkey.isRunning }
@@ -141,7 +148,9 @@ final class DictationEngine: ObservableObject {
         let oldModel = settings.voiceModel
         let oldLanguages = settings.languages
         let oldLogin = settings.launchAtLogin
+        let oldCamera = settings.cameraID
         change(&settings)
+        if settings.cameraID != oldCamera { prepareCamera() }
         try? settings.save()
         if settings.launchAtLogin != oldLogin { LoginItem.apply(settings.launchAtLogin) }
         applyShortcuts()
