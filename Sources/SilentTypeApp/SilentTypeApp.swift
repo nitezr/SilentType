@@ -310,8 +310,8 @@ enum LipEval {
         guard let folder = DictationEngine.lipModelFolder(),
               let network = try? CoreMLLipNetwork(folder: folder, personalEncoder: ProcessInfo.processInfo.environment["SILENTTYPE_LIP_GENERAL"] == nil ? DictationEngine.personalFolder() : nil) else { print("no lip model"); return }
         let reader = LipReader(network: network, tokens: network.tokens)
-        // Clips longer than this many frames are read phrase by phrase; a large number reads all whole.
-        if let whole = ProcessInfo.processInfo.environment["SILENTTYPE_LIP_WHOLE"].flatMap(Int.init) { reader.whole = whole }
+        // Scores clips split the way live words are, to compare with reading them whole.
+        if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_SPLIT"] != nil { reader.lengths = .live }
         for clip in ClipStore.all() {
             guard let frames = ClipStore.frames(clip) else { continue }
             guard let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),

@@ -101,38 +101,41 @@ final class PhraseTests: XCTestCase {
     }
 
     func testCutsInThePausesAndKeepsEveryFrame() {
-        let phrases = PhraseSplitter.phrases(motion: PhraseSplitter.motion(clip(580, still: [180..<200, 390..<410])))
+        let phrases = PhraseSplitter.phrases(motion: PhraseSplitter.motion(clip(1_100, still: [330..<350, 760..<780])))
         XCTAssertEqual(phrases.count, 3)
-        XCTAssertTrue((180...200).contains(phrases[0].upperBound), "\(phrases)")
-        XCTAssertTrue((390...410).contains(phrases[1].upperBound), "\(phrases)")
-        XCTAssertEqual(phrases.flatMap { Array($0) }, Array(0..<580))
+        XCTAssertTrue((330...350).contains(phrases[0].upperBound), "\(phrases)")
+        XCTAssertTrue((760...780).contains(phrases[1].upperBound), "\(phrases)")
+        XCTAssertEqual(phrases.flatMap { Array($0) }, Array(0..<1_100))
     }
 
     func testEveryPhraseFitsTheModel() {
-        for frames in [201, 249, 260, 512, 2_000] {
-            let phrases = PhraseSplitter.phrases(motion: (0..<frames).map { Float($0 % 7) })
-            XCTAssertGreaterThan(phrases.count, 1)
-            XCTAssertTrue(phrases.allSatisfy { (50...300).contains($0.count) }, "\(frames): \(phrases)")
-            XCTAssertEqual(phrases.last?.upperBound, frames)
+        for lengths in [PhraseSplitter.Lengths.final, .live] {
+            for extra in [1, 49, 60, 312, 1_800] {
+                let frames = lengths.whole + extra
+                let phrases = PhraseSplitter.phrases(motion: (0..<frames).map { Float($0 % 7) }, lengths: lengths)
+                XCTAssertGreaterThan(phrases.count, 1)
+                XCTAssertTrue(phrases.allSatisfy { (50...lengths.latest).contains($0.count) }, "\(frames): \(phrases)")
+                XCTAssertEqual(phrases.last?.upperBound, frames)
+            }
         }
     }
 
-    func testShortClipsAreStillReadWhole() throws {
+    func testClipsTheModelCanTakeAreReadWhole() throws {
         let network = CountingNetwork()
-        XCTAssertEqual(try LipReader(network: network, tokens: table).read(clip(200, still: [90..<110])).first?.text, "hi")
-        XCTAssertEqual(network.lengths, [200])
+        XCTAssertEqual(try LipReader(network: network, tokens: table).read(clip(500, still: [240..<260])).first?.text, "hi")
+        XCTAssertEqual(network.lengths, [500])
     }
 
     func testLongClipsAreReadPhraseByPhrase() throws {
         let network = CountingNetwork()
-        let best = try LipReader(network: network, tokens: table).read(clip(580, still: [180..<200, 390..<410])).first
+        let best = try LipReader(network: network, tokens: table).read(clip(1_100, still: [330..<350, 760..<780])).first
         XCTAssertEqual(best?.text, "hi hi hi")
-        XCTAssertEqual(network.lengths.reduce(0, +), 580)
+        XCTAssertEqual(network.lengths.reduce(0, +), 1_100)
     }
 
     func testAStillMouthIsNotRead() throws {
         let network = CountingNetwork()
-        let best = try LipReader(network: network, tokens: table).read(clip(700, still: [150..<700])).first
+        let best = try LipReader(network: network, tokens: table).read(clip(1_100, still: [240..<1_100])).first
         XCTAssertEqual(best?.text, "hi")
     }
 

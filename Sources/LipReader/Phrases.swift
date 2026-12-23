@@ -2,13 +2,24 @@ import Foundation
 
 /// Splits a long clip into phrases at the moments your mouth is stillest.
 ///
-/// The lip model was trained on single sentences, the exported network takes 24 seconds at most and
-/// the decoder about 95 word pieces, so a long dictation has to be read phrase by phrase.
+/// The exported network takes 24 seconds at most and the decoder about 95 word pieces, so a longer
+/// dictation has to be read in parts. Only then: cut into phrases of 4 to 12 seconds, 157 saved clips
+/// read a little worse than whole (30 worse, 8 better), as the model uses the words around each word.
 public enum PhraseSplitter {
-    /// Clips up to this many frames (8 s) are read whole.
-    public static let whole = 200
-    /// A phrase is cut between these many frames after it starts (4 to 12 s).
-    static let earliest = 100, latest = 300
+    /// How long phrases may be, in frames.
+    public struct Lengths: Sendable {
+        /// Clips up to this long are read whole.
+        public var whole: Int
+        /// A phrase is cut between these many frames after it starts.
+        var earliest: Int
+        var latest: Int
+
+        /// For the text that's typed: whole up to 20 s, then phrases of 10 to 20 s.
+        public static let final = Lengths(whole: 500, earliest: 250, latest: 500)
+        /// For live words, where a quick answer matters more: whole up to 8 s, then 4 to 12 s.
+        public static let live = Lengths(whole: 200, earliest: 100, latest: 300)
+    }
+
     /// The last phrase is never shorter than this (2 s), so it has some context.
     static let shortestEnd = 50
     /// Motion is averaged over this many frames on each side (0.3 s in all), so a pause wins over
@@ -39,12 +50,12 @@ public enum PhraseSplitter {
     }
 
     /// Consecutive ranges that cover every frame.
-    static func phrases(motion: [Float], whole: Int = whole) -> [Range<Int>] {
+    static func phrases(motion: [Float], lengths: Lengths = .final) -> [Range<Int>] {
         let calm = smooth(motion)
         var out: [Range<Int>] = []
         var start = 0
-        while calm.count - start > max(whole, earliest + shortestEnd) {
-            let window = (start + earliest)...min(start + latest, calm.count - shortestEnd)
+        while calm.count - start > max(lengths.whole, lengths.earliest + shortestEnd) {
+            let window = (start + lengths.earliest)...min(start + lengths.latest, calm.count - shortestEnd)
             let stillest = window.min { calm[$0] < calm[$1] }!
             // Cut in the middle of that pause, so both phrases keep a little of it.
             var from = stillest, to = stillest
@@ -92,7 +103,7 @@ public struct LipDraft: Sendable {
         options.candidatesPerBeam = 6
         options.results = 1
         let motion = PhraseSplitter.motion(clip)
-        let all = PhraseSplitter.phrases(motion: motion, whole: reader.whole)
+        let all = PhraseSplitter.phrases(motion: motion, lengths: .live)
         var kept: [Range<Int>: String] = [:]
         var words: [String] = []
         for range in PhraseSplitter.moving(all, motion: motion) {

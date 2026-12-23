@@ -12,14 +12,14 @@ public final class LipReader: @unchecked Sendable {
     }
 
     static let minimumFrames = 8
-    /// Clips longer than this many frames are read phrase by phrase.
-    public var whole = PhraseSplitter.whole
+    /// When and where long clips are split.
+    public var lengths = PhraseSplitter.Lengths.final
 
     /// Best reading first; empty if the clip is too short or nothing could be read.
     public func read(_ clip: MouthClip) throws -> [BeamSearch.Result] {
-        guard clip.frameCount > whole else { return try readWhole(clip, options: options) }
+        guard clip.frameCount > lengths.whole else { return try readWhole(clip, options: options) }
         let motion = PhraseSplitter.motion(clip)
-        let phrases = PhraseSplitter.moving(PhraseSplitter.phrases(motion: motion, whole: whole), motion: motion)
+        let phrases = PhraseSplitter.moving(PhraseSplitter.phrases(motion: motion, lengths: lengths), motion: motion)
         return Self.join(try phrases.map { try readWhole(clip.part($0), options: options) }, limit: options.results)
     }
 
