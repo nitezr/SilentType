@@ -76,18 +76,20 @@ final class MotionMonitor: ObservableObject {
 struct AirPodsPage: View {
     @ObservedObject var engine: DictationEngine
     @StateObject private var monitor = MotionMonitor()
+    @State private var score: MotionScore?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             HStack(alignment: .top, spacing: Space.l) {
-                Text("AirPods Pro have motion sensors. When you talk or mouth words, your jaw moves the earbuds very slightly. Like your lips, that motion is saved with every voice dictation and labelled with what you said, so SilentType can learn to read it.")
+                Text("AirPods Pro have motion sensors, and your jaw moves the earbuds very slightly when you talk. If you turn it on, SilentType saves that motion with each dictation and checks how many words it can read from it. Today motion doesn't read words: dictation and silent mode use your voice and your lips only. Recording it is optional.")
                     .font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Space.m)
                 StatusPill(text: statusText, on: monitor.streaming)
             }
             .padding(.top, -(Space.xl - Space.xs))
 
-            MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion)
+            MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion,
+                           score: score, lips: engine.learning.silentAccuracy)
 
             Card {
                 VStack(alignment: .leading, spacing: 10) {
@@ -125,6 +127,9 @@ struct AirPodsPage: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { monitor.begin() }
+        .task(id: ClipStore.motionCount) {
+            score = await Task.detached(priority: .utility) { MotionScore.measure() }.value
+        }
         .onDisappear { monitor.end() }
     }
 
@@ -198,34 +203,72 @@ struct MotionChart: View {
 }
 
 
-/// How much motion has been saved so far, and what happens with it.
+/// How much motion has been saved, and how many words motion alone gets right next to lips.
 struct MotionProgress: View {
     let motion: Int
     let clips: Int
     let on: Bool
+    let score: MotionScore?
+    let lips: Double?
 
     var body: some View {
         Card {
-            HStack(alignment: .center, spacing: 20) {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
-                    VStack(spacing: 0) {
-                        Text("\(motion)").font(.system(size: 26, weight: .bold, design: .rounded))
-                        Text("saved").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 20) {
+                    ZStack {
+                        Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
+                        VStack(spacing: 0) {
+                            Text(ringValue).font(.system(size: 26, weight: .bold, design: .rounded))
+                            Text(ringCaption).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 96, height: 96)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(headline).font(.headline)
+                        Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .frame(width: 96, height: 96)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(headline).font(.headline)
-                    Text("SilentType doesn't read motion yet. It saves motion with each dictation so that it can be tested later, by itself and together with your lips.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Divider()
+                HStack(spacing: 28) {
+                    Fact(label: "Lips alone", value: lips.map { LipPercent.text($0) } ?? "Not checked yet")
+                    Fact(label: "Motion alone", value: motionValue)
+                    Fact(label: "Lips and motion", value: "Not combined")
                 }
+                Text("Scored only on dictations set aside for checking, never on ones it compared against. SilentType doesn't combine motion with lips: on its own, motion reads too few words to help.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
+    private var ringValue: String {
+        if let m = score?.motionOnly { return "\(Int((m * 100).rounded()))%" }
+        return "\(motion)"
+    }
+
+    private var ringCaption: String { score?.motionOnly != nil ? "of words" : "saved" }
+
+    private var motionValue: String {
+        guard let score else { return "Checking…" }
+        if let m = score.motionOnly, let c = score.chance {
+            return "\(Int((m * 100).rounded()))% (chance \(Int((c * 100).rounded()))%)"
+        }
+        return "Too little data"
+    }
+
     private var headline: String {
         if motion == 0 { return on ? "No motion saved yet. Dictate with AirPods Pro in." : "Recording is off." }
+        if let m = score?.motionOnly { return "Motion alone reads \(Int((m * 100).rounded()))% of your words" }
         return "\(motion) of your \(clips) learned dictations have motion saved"
+    }
+
+    private var detail: String {
+        guard let score, motion > 0 else {
+            return "Motion doesn't read words today. Recording it is optional and changes nothing about how you dictate."
+        }
+        if let c = score.chance {
+            return "A random saved sentence would get \(Int((c * 100).rounded()))%, measured on \(score.setAside) dictations set aside. Motion doesn't read words today: dictation uses your voice and lips."
+        }
+        let need = MotionScore.minimumSetAside - score.setAside
+        return "Too little data for a real score: \(score.setAside) of \(MotionScore.minimumSetAside) dictations set aside for checking (about 1 in 4). Roughly \(need * 4) more dictations with AirPods in. Motion doesn't read words today."
     }
 }
