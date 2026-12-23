@@ -506,6 +506,7 @@ struct LipModelCard: View {
     @ObservedObject var engine: DictationEngine
     @State private var plan = TuningPlan(clips: [])
     @State private var newClips = 0
+    @State private var auto = AutoTuning.Status.off
 
     private var tuned: Bool { engine.learning.adapterInstalled }
 
@@ -538,9 +539,17 @@ struct LipModelCard: View {
                 if let problem = engine.tuningProblem {
                     Label(problem, systemImage: "exclamationmark.triangle").font(Typo.help).foregroundStyle(Theme.amber)
                 }
+                Divider()
+                OptionRow(title: "Tune automatically", help: autoHelp) {
+                    Toggle("", isOn: Binding(get: { engine.settings.autoTune }, set: { v in engine.update { $0.autoTune = v } }))
+                        .labelsHidden().toggleStyle(.switch)
+                        .disabled(!engine.settings.learnLips)
+                }
             }
         }
         .onAppear(perform: refresh)
+        .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in refresh() }
+        .onChange(of: engine.settings) { refresh() }
         .onChange(of: engine.clipCount) { refresh() }
         .onChange(of: engine.learning) { refresh() }
     }
@@ -549,6 +558,23 @@ struct LipModelCard: View {
         let clips = ClipStore.all()
         plan = TuningPlan(clips: clips)
         newClips = max(0, clips.filter(\.readable).count - engine.learning.lastTrainedClipCount)
+        auto = engine.autoTuning
+    }
+
+    private var autoHelp: String {
+        if !engine.settings.learnLips { return "Turn on Learn my lips to use this." }
+        let what = "Every 24 hours, if there's something new to learn from. The new model is used only if it reads you better."
+        if engine.tuning != nil { return what }
+        switch auto {
+        case .off: return what
+        case .waiting(let date):
+            return what + " Next: after \(date.formatted(.dateTime.weekday(.abbreviated).hour().minute())), when your Mac is plugged in and you aren't dictating."
+        case .needsDictations: return what + " Starts once you've saved enough dictations."
+        case .nothingNew: return what + " Waiting for new dictations or practice."
+        case .needsPower: return what + " Due now: starts when your Mac is plugged in."
+        case .inUse: return what + " Due now: starts when you haven't dictated for 10 minutes."
+        case .ready: return what + (engine.lipModelReady ? " Due now: starts in a few minutes." : " Download the lip model in Models first.")
+        }
     }
 
     private var summary: String {

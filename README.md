@@ -20,7 +20,7 @@
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
 - **Reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
-- **Tunes itself to you, on your Mac.** One button on the Lip learning page trains the lip model on your own dictations in a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
+- **Tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
 - **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
@@ -55,7 +55,7 @@ flowchart LR
 ```
 
 1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
 3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |
