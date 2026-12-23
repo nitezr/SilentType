@@ -5,7 +5,7 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, history, models, writing, vocabulary, settings, labs, learning
+        case home, history, models, writing, vocabulary, learning, settings, labs
         var id: String { rawValue }
 
         var title: String {
@@ -48,10 +48,7 @@ struct MainWindow: View {
             }
         }
 
-        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .settings, .labs]
-
-        /// The sidebar row this page belongs to. Experiments open from Labs.
-        var sidebar: Page { self == .learning ? .labs : self }
+        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .learning, .settings, .labs]
     }
 
     @ObservedObject var engine: DictationEngine
@@ -59,10 +56,10 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { page.sidebar }, set: { page = $0 })) {
+            List(selection: $page) {
                 ForEach(Page.main) { p in
                     Label(p.title, systemImage: p.symbol)
-                        .font(.system(size: 13, weight: page.sidebar == p ? .semibold : .regular))
+                        .font(.system(size: 13, weight: page == p ? .semibold : .regular))
                         .padding(.vertical, 2)
                         .tag(p)
                 }
@@ -75,17 +72,13 @@ struct MainWindow: View {
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
-                    if page.sidebar != page {
-                        Button { page = page.sidebar } label: { Label(page.sidebar.title, systemImage: "chevron.left") }
-                            .buttonStyle(.link)
-                    }
                     PageHeader(title: page.title, subtitle: page.subtitle)
                     switch page {
                     case .home: HomePage(engine: engine, go: { page = $0 })
                     case .history: HistoryPage(engine: engine)
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
-                    case .labs: LabsPage(engine: engine, go: { page = $0 })
+                    case .labs: LabsPage(engine: engine)
                     case .vocabulary: VocabularyView(embedded: true)
                     case .writing: PromptsPage(engine: engine)
                     case .settings: SettingsPage(engine: engine, go: { page = $0 })
@@ -377,10 +370,9 @@ struct SilentSwitch: View {
     }
 }
 
-/// Everything about lips lives here until a test on silent sentences shows it works.
+/// Silent mode lives here until a test on silent sentences shows it works.
 struct LabsPage: View {
     @ObservedObject var engine: DictationEngine
-    let go: (MainWindow.Page) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
@@ -394,10 +386,6 @@ struct LabsPage: View {
                     if engine.settings.silentLab {
                         Divider()
                         OptionRow(title: "Second lip reader", help: secondReaderHelp) { secondReader }
-                    }
-                    Divider()
-                    OptionRow(title: "Lip learning", help: "Your score, reading practice, and tuning the lip model to you. \(engine.settings.learnLips ? "Learning while you dictate by voice" : "Learning is off"), \(engine.clipCount) clip\(engine.clipCount == 1 ? "" : "s") saved.") {
-                        Button("Open") { go(.learning) }.buttonStyle(QuietButtonStyle())
                     }
                 }
             }
@@ -929,7 +917,7 @@ struct SettingsPage: View {
 
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Camera", detail: "Only used by the lip reading experiments in Labs, and only while you dictate.")
+                SectionTitle(title: "Camera", detail: "Only used by Lip learning and Silent mode, and only while you dictate or practise.")
                 Card(rows: true) {
                     OptionRow(title: "Camera", help: "The Mac's built-in camera works best. iPhone cameras are never picked automatically.") {
                         Picker("", selection: Binding(get: { engine.settings.cameraID ?? "" },
@@ -1013,7 +1001,7 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Lip data", detail: "Short mouth clips from your dictations, and face clips while the second lip reader is on. Used only to learn your lips and kept on this Mac.")
                 Card(rows: true) {
-                    OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Labs › Lip learning.") {
+                    OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Lip learning.") {
                         Button("Manage…") { go(.learning) }.buttonStyle(QuietButtonStyle())
                     }
                 }
