@@ -148,7 +148,7 @@ private struct HelloStep: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "shippingbox").foregroundStyle(Theme.pink)
-                Text("The app is 28 MB with no models inside. Nothing downloads unless you click Download.")
+                Text("The app comes with no models inside. Nothing downloads unless you click Download.")
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1).fixedSize()
             }

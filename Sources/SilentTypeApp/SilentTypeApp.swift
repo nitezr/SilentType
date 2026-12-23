@@ -375,6 +375,14 @@ enum PageSnapshots {
         window.orderBack(nil)
         try? await Task.sleep(for: .seconds(0.7))
         if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            // The window's own background isn't part of its content, so paint it first.
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                host.bounds.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
         }
