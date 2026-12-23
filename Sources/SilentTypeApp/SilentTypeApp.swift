@@ -1,8 +1,10 @@
 import AppKit
 import Combine
 import LipReader
+import QuartzCore
 import SilentKit
 import SwiftUI
+import Vision
 
 @main
 enum SilentTypeMain {
@@ -26,6 +28,10 @@ enum SilentTypeMain {
         if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_VOICE_SCORE"] {
             Task.detached { await VoiceScoreCheck.run(folder) }
             dispatchMain()
+        }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_CAMERA_CHECK"] != nil {
+            CameraRun.run()
+            return
         }
         if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_EVAL"] != nil {
             MainActor.assumeIsolated { LipEval.run() }
@@ -515,6 +521,47 @@ enum LipEval {
         times.sort()
         if let longest = times.last {
             print(String(format: "%d clips, %.2f s typical, %.2f s longest", times.count, times[times.count / 2], longest))
+        }
+    }
+}
+
+/// Development aid: runs the camera for a few seconds, widescreen and then tall, and prints the
+/// picture's size and where your face is in it (`SILENTTYPE_CAMERA_CHECK=1`). Saves no pictures.
+/// Start it with `open --env`, so macOS uses SilentType's own camera permission.
+enum CameraRun {
+    static func run() {
+        for wide in [true, false] {
+            let camera = Camera()
+            camera.widescreen = wide
+            let lock = NSLock()
+            var size = "", crops = 0, missed = 0, cut = 0, first: Double?, last = 0.0
+            var faces: [CGRect] = []
+            let start = CACurrentMediaTime()
+            camera.onBuffer = { buffer in
+                let request = VNDetectFaceRectanglesRequest()
+                let count = lock.withLock { crops + missed }
+                if count % 15 == 0 { try? VNImageRequestHandler(cvPixelBuffer: buffer, orientation: .up).perform([request]) }
+                lock.withLock {
+                    size = "\(CVPixelBufferGetWidth(buffer))x\(CVPixelBufferGetHeight(buffer))"
+                    last = CACurrentMediaTime()
+                    if first == nil { first = last }
+                    if let face = request.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }) { faces.append(face.boundingBox) }
+                }
+            }
+            camera.onCrop = { crop in
+                lock.withLock {
+                    if let crop { crops += 1; if crop.cutOff != nil { cut += 1 } } else { missed += 1 }
+                }
+            }
+            do { try camera.start(deviceID: SilentKit.Settings.load().cameraID, face: true) } catch { print(error.localizedDescription) }
+            Thread.sleep(forTimeInterval: 4)
+            camera.stop()
+            Thread.sleep(forTimeInterval: 1)
+            lock.withLock {
+                print("\(wide ? "widescreen" : "tall"): \(size), first frame \(String(format: "%.2f", (first ?? 0) - start)) s, "
+                    + "\(String(format: "%.1f", Double(crops + missed) / max(0.1, last - (first ?? 0)))) fps, mouth in \(crops), missed \(missed), cut off \(cut)")
+                for f in faces { print(String(format: "  face x %.3f y %.3f w %.3f h %.3f", f.minX, f.minY, f.width, f.height)) }
+            }
         }
     }
 }

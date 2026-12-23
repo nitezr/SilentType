@@ -966,7 +966,7 @@ struct SettingsPage: View {
             }
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Style", detail: "Pick how the pill looks. Camera shows your live mouth picture so you can see the camera is on.")
+                SectionTitle(title: "Style", detail: "Pick how the pill looks. Camera shows your live picture so you can see the camera is on.")
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     ForEach(PillStyle.allCases, id: \.self) { style in
                         PillStyleCard(style: style, selected: engine.settings.pillStyle == style,

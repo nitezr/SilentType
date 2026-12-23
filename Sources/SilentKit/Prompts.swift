@@ -89,8 +89,8 @@ public enum PillStyle: String, Codable, CaseIterable, Sendable {
 
     public var explanation: String {
         switch self {
-        case .camera: return "Your live mouth picture in a small round pill, with your words as you talk. The ring turns amber if it can't see your lips."
-        case .cameraOnly: return "Your live mouth picture and the sound meter. No words."
+        case .camera: return "Your live camera picture in a small round pill, with your words as you talk. The ring turns amber if your lips are out of view or cut off."
+        case .cameraOnly: return "Your live camera picture and the sound meter. No words."
         case .classic: return "A pill with a sound meter and your words as you talk."
         case .compact: return "A small pill with only the sound meter."
         case .dot: return "Just a dot that pulses while SilentType listens."
