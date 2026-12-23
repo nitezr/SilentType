@@ -10,7 +10,8 @@ public struct BeamSearch: Sendable {
         public var ctcWeight: Float = 0.1
         /// Added per token, to stop the search preferring very short sentences.
         public var lengthBonus: Float = 0.0
-        public var maxTokens = 60
+        /// The exported decoder takes 96 pieces, including the start symbol.
+        public var maxTokens = 95
         public var results = 5
         public init() {}
     }
@@ -49,6 +50,7 @@ public struct BeamSearch: Sendable {
         let limit = min(options.maxTokens, encoded.frames)
 
         for step in 0..<limit {
+            try Task.checkCancellation()
             let rows = try network.nextToken(after: live.map(\.ids), memory: encoded)
             var next: [Hypothesis] = []
             for (h, row) in zip(live, rows) {

@@ -372,6 +372,7 @@ struct LearningPage: View {
     private var tuned: Bool { engine.learning.adapterInstalled }
     private var needed: Int { Learning.typicalClipsNeeded }
     @State private var untilCheck = 0
+    @State private var untilSilentCheck = SilentCheck.minimum
 
     private func checkedOn(_ check: LipReadiness) -> String {
         guard let n = check.tested else { return "your last \(min(20, check.clips)) dictations" }
@@ -411,10 +412,15 @@ struct LearningPage: View {
                     } else {
                         Text("Not measured yet. It checks itself every 10 dictations, or you can check now.").foregroundStyle(.secondary)
                     }
+                    Divider()
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("When you make no sound").font(Typo.body.weight(.semibold))
+                        Text(silentScore).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack {
                         Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
                             .buttonStyle(QuietButtonStyle())
-                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady || untilCheck > 0)
+                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady || (untilCheck > 0 && untilSilentCheck > 0))
                         if !engine.lipModelReady {
                             Text("Download the lip model in Models to check.").font(.caption).foregroundStyle(.secondary)
                         } else if untilCheck > 0 {
@@ -457,9 +463,9 @@ struct LearningPage: View {
                 }
             }
         }
-        .onAppear { engine.refreshLearning(); untilCheck = engine.clipsUntilCheck }
-        .onChange(of: engine.clipCount) { untilCheck = engine.clipsUntilCheck }
-        .onChange(of: engine.learning) { untilCheck = engine.clipsUntilCheck }
+        .onAppear { engine.refreshLearning(); countUntilCheck() }
+        .onChange(of: engine.clipCount) { countUntilCheck() }
+        .onChange(of: engine.learning) { countUntilCheck() }
         .confirmationDialog("Delete all lip clips?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { engine.deleteLipData() }
         } message: {
@@ -467,9 +473,25 @@ struct LearningPage: View {
         }
     }
 
+    private func countUntilCheck() {
+        untilCheck = engine.clipsUntilCheck
+        untilSilentCheck = engine.silentReadingsUntilCheck
+    }
+
+    private var silentScore: String {
+        if let check = engine.learning.silentCheck {
+            return "\(LipPercent.text(check.wordAccuracy)) of your words read right, checked \(check.date.formatted(.relative(presentation: .named))) on \(check.tested) silent readings it never learned from. This is the score to go by before you switch to Silent."
+        }
+        if untilSilentCheck == 0 { return "Not measured yet. Press Check now." }
+        return "Not measured yet. Lips move differently in silence, so the score above can be too hopeful. Do some reading practice with Silently picked to find out."
+    }
+
     private var silentAdvice: String {
-        guard let acc = engine.learning.latest?.wordAccuracy else {
+        guard let acc = engine.learning.silentCheck?.wordAccuracy ?? engine.learning.latest?.wordAccuracy else {
             return "Silent mode works best after \(needed)–200 dictations. You can try it any time; you decide when it's good enough."
+        }
+        if engine.learning.silentCheck == nil && acc >= 0.4 {
+            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so do some silent practice to see your real score. You can still try Silent any time."
         }
         let pct = Int((acc * 100).rounded())
         switch acc {
@@ -580,6 +602,9 @@ struct TuningComparison: View {
         var text = "Words read right from lips alone, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
         if let previous = result.previous, let now = result.tunedOnSame {
             text += " On the ones your previous model hadn't learned from either, it got \(LipPercent.text(previous)) and this one \(LipPercent.text(now))."
+        }
+        if let silent = result.silent {
+            text += " On \(silent.sentences) silent readings, the general model got \(LipPercent.text(silent.general)) and the new one \(LipPercent.text(silent.tuned))."
         }
         if !result.kept { text += " The new model wasn't better, so SilentType kept the one you had." }
         return text
@@ -951,7 +976,7 @@ struct SettingsPage: View {
                         Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
-                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
+                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk or mouth them. The final text still uses the whole recording.") {
                         Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()

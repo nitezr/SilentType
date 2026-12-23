@@ -270,6 +270,11 @@ enum PillSnapshots {
             save(PracticeSheet(session: practice, close: {}).background(Color(nsColor: .windowBackgroundColor)),
                  dir.appendingPathComponent("practice-\(name).png"))
         }
+        for (name, phase) in [("ready", PracticeSession.Phase.ready), ("again", .again(.still)), ("done", .done)] {
+            let practice = PracticeSession(engine: engine, lines: lines, showing: phase, mouth: sampleMouth(), silently: true)
+            save(PracticeSheet(session: practice, silently: true, close: {}).background(Color(nsColor: .windowBackgroundColor)),
+                 dir.appendingPathComponent("practice-silent-\(name).png"))
+        }
     }
 
     private static func save<V: View>(_ view: V, _ url: URL) {
@@ -305,6 +310,8 @@ enum LipEval {
         guard let folder = DictationEngine.lipModelFolder(),
               let network = try? CoreMLLipNetwork(folder: folder, personalEncoder: ProcessInfo.processInfo.environment["SILENTTYPE_LIP_GENERAL"] == nil ? DictationEngine.personalFolder() : nil) else { print("no lip model"); return }
         let reader = LipReader(network: network, tokens: network.tokens)
+        // Clips longer than this many frames are read phrase by phrase; a large number reads all whole.
+        if let whole = ProcessInfo.processInfo.environment["SILENTTYPE_LIP_WHOLE"].flatMap(Int.init) { reader.whole = whole }
         for clip in ClipStore.all() {
             guard let frames = ClipStore.frames(clip) else { continue }
             guard let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
