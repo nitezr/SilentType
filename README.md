@@ -33,9 +33,9 @@
 - **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
 - **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
 - **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
-- **Labs: learns your lips as you go.** With the camera allowed, each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
-- **Labs: reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
-- **Labs: tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
+- **Learns your lips as you go.** With the camera allowed, each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
+- **Reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
+- **Tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Labs: Silent mode.** Mouth your words and the camera reads your lips. English only.
 - **Labs: a second lip reader.** An optional 351 MB download that reads your whole face next to the main lip model. On test recordings of three people, the two together read 76% of words right without a sound, against 68% for the main model alone.
 
@@ -57,7 +57,7 @@ flowchart LR
 ```
 
 1. **Voice:** speech is transcribed on your Mac, tidied, and pasted. If you allowed the camera and Learn my lips is on, it also keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Lip learning (Labs):** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+2. **Lip learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
 3. **Silent mode (Labs):** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |
