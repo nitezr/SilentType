@@ -408,7 +408,7 @@ struct LabsPage: View {
 
     private var secondReaderHelp: String {
         if let problem = engine.secondReaderProblem { return problem }
-        return "FLARE reads your whole face next to the main lip reader, and SilentType types the sentence both find most likely. On test recordings of three other people it raised words read right from 68% to 76%. Silent mode takes about half a second longer to answer. While it's on, new clips also keep a small grey picture of your face, on this Mac only."
+        return "FLARE reads your whole face next to the main lip reader, and SilentType types the sentence both find most likely. On test recordings of three other people it raised words read right from 68% to 76%. Silent mode takes about a second longer to answer. While it's on, new clips also keep a small grey picture of your face, on this Mac only."
     }
 
     @ViewBuilder private var secondReader: some View {
