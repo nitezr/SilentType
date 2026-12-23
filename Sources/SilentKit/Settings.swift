@@ -199,7 +199,7 @@ public enum InputMode: String, Codable, CaseIterable, Sendable {
     public var explanation: String {
         switch self {
         case .voice: return "Speak normally. SilentType learns your lips in the background every time."
-        case .hybrid: return "Whisper or speak softly. It still needs some sound: to use only your lips, pick Silent."
+        case .hybrid: return "Whisper or speak softly. Your voice and lips are read together."
         case .silent: return "Just move your lips. No sound needed."
         }
     }

@@ -77,7 +77,6 @@ struct OverlayView: View {
         case .listening:
             if !engine.draft.isEmpty { label = engine.draft }
             else if silent { label = "Mouth your words…" }
-            else if engine.settings.inputMode == .hybrid { label = "Speak softly…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if engine.handsFree { label = "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" }
         case .typed(let text): label = engine.cleanupNote ?? text
@@ -309,7 +308,7 @@ struct PillView: View {
         }
     }
 
-    /// Names the mode on the styles without words, so Whisper is never mistaken for Silent.
+    /// Names the mode on the styles without words, so you know whether it's listening or only watching.
     @ViewBuilder private var modeName: some View {
         if state.listening && state.mode != .voice {
             Text(state.mode.label)
