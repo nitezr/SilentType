@@ -53,6 +53,14 @@ public struct HoldKey: Codable, Equatable, Hashable, Sendable {
     }
 
     /// Modifier keys report presses as flag changes; every other key as key down / key up.
+    /// The key's name in a small space: "Right ⌘".
+    public static func shortName(_ keyCode: Int) -> String? {
+        guard let name = modifierNames[keyCode] else { return functionKeyNames[keyCode] }
+        if keyCode == 63 { return "Fn 🌐" }
+        let parts = name.split(separator: " ")
+        return "\(parts[0]) \(parts[parts.count - 1])"
+    }
+
     public static let modifierNames: [Int: String] = [
         54: "Right Command ⌘", 55: "Left Command ⌘", 56: "Left Shift ⇧", 60: "Right Shift ⇧",
         58: "Left Option ⌥", 61: "Right Option ⌥", 59: "Left Control ⌃", 62: "Right Control ⌃", 63: "Fn / Globe 🌐",
@@ -120,6 +128,20 @@ public struct KeyCombo: Codable, Equatable, Hashable, Sendable {
         if modifiers & Self.shift != 0 { s += "⇧" }
         if modifiers & Self.command != 0 { s += "⌘" }
         return s + key
+    }
+
+    /// One key on its own, such as Right ⌘ or F5. It can be held, like the dictation key.
+    public var isSingleKey: Bool { modifiers == 0 }
+
+    /// A single key for a prompt.
+    public static func single(_ keyCode: Int) -> KeyCombo? {
+        HoldKey.shortName(keyCode).map { KeyCombo(keyCode: keyCode, modifiers: 0, key: $0) }
+    }
+
+    /// Why a key can't start a prompt on its own, if it can't.
+    public static func singleKeyRefusal(_ keyCode: Int) -> String? {
+        if [55, 56, 59].contains(keyCode) { return "That key is part of too many shortcuts. Use the one on the right." }
+        return HoldKey.refusal(keyCode)
     }
 
     public static let pasteLastDefault = KeyCombo(keyCode: 9, modifiers: option | shift, key: "V")
@@ -310,7 +332,7 @@ public struct Settings: Codable, Equatable, Sendable {
     public var defaultPrompt: String?
     /// Per-app prompt, keyed by bundle identifier. "none" turns the default off for that app.
     public var appPrompts: [String: String] = [:]
-    /// Apps listed under Per-app modes, in order. nil until the list is first edited:
+    /// Apps listed under Prompts › Dictation key, in order. nil until the list is first edited:
     /// then the built-in starter styles (Slack casual, Mail formal, Xcode code…) apply.
     public var modeApps: [String]?
     /// Drop um, uh, erm and hmm before cleanup.
@@ -405,6 +427,15 @@ public struct Settings: Codable, Equatable, Sendable {
         return all
     }
 
+    /// True when a prompt's own key is also the dictation key. The dictation key wins.
+    public func keyClash(_ p: PromptPreset) -> Bool {
+        guard let c = p.shortcut, c.isSingleKey else { return false }
+        return c.keyCode == dictationKeyCode
+    }
+
+    /// Every AI that dictations may use: the cleanup setting and each prompt's own.
+    public var cleanupEnginesInUse: Set<CleanupEngine> { Set([cleanup] + prompts.compactMap(\.engine)) }
+
     /// The prompt for an app: its own, else the default. nil when none applies.
     public func prompt(for bundleID: String?) -> PromptPreset? {
         let id = bundleID.flatMap { appPrompts[$0] } ?? defaultPrompt
@@ -497,7 +528,7 @@ public struct Settings: Codable, Equatable, Sendable {
 /// The cloud models offered in pickers. Anything else can still be typed as "Other…".
 public enum CloudModels {
     public static let openAI = ["gpt-6-luna", "gpt-6-luna-mini", "gpt-6"]
-    public static let anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+    public static let anthropic = ["claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6"]
     public static func list(for engine: CleanupEngine) -> [String] {
         switch engine {
         case .openAI: return openAI

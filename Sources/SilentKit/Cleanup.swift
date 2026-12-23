@@ -411,7 +411,7 @@ public enum Cleanup {
                 if text.isEmpty { failures.append("\(engine.name) returned nothing"); continue }
                 guard sane(text, for: request) else { failures.append("\(engine.name) changed your words too much"); continue }
                 if request.source == .speech, isS1(engine), !S1Mini.follows(request.extra) {
-                    failures.append("S1-mini tidied your words but can't follow this prompt. Pick another AI for it in Writing style")
+                    failures.append("S1-mini tidied your words but can't follow this prompt. Pick another AI for it in Prompts")
                 }
                 return CleanupResult(text: text, engine: engine.name, problem: failures.isEmpty ? nil : failures.joined(separator: "; "), fellBack: false)
             } catch {

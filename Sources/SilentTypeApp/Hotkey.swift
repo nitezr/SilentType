@@ -5,7 +5,8 @@ import SilentKit
 /// what they mean (hold to talk, or tap to start and stop). Esc cancels. Pressing any other key while holding it means you were using a shortcut, so that
 /// cancels quietly too. Needs Input Monitoring permission.
 final class Hotkey {
-    var onPress: (() -> Void)?
+    /// Gets the id from `holds`, or nil for the dictation key.
+    var onPress: ((String?) -> Void)?
     /// Called with how long the key was held, measured from the key events themselves, so a
     /// busy main thread (camera warming up) can't turn a quick tap into a hold.
     var onRelease: ((TimeInterval) -> Void)?
@@ -23,10 +24,12 @@ final class Hotkey {
     var pasteLast: KeyCombo?
     var raw: KeyCombo?
     var combos: [String: KeyCombo] = [:]
+    /// Other single keys that work like the dictation key (a prompt's own key): key code to id.
+    var holds: [Int64: String] = [:]
     /// True while the user records a new shortcut in Settings, so keys aren't acted on.
     var suspended = false {
         // The key's release isn't seen while suspended, so don't come back believing it's still down.
-        didSet { if suspended { held = false } }
+        didSet { if suspended { heldKey = nil } }
     }
 
     /// The key code to watch; nil turns the dictation key off (custom key not recorded yet).
@@ -34,7 +37,8 @@ final class Hotkey {
     private(set) var isRunning = false
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
-    private var held = false
+    /// The dictation key or prompt key that is down now.
+    private var heldKey: Int64?
     private var pressedStamp: CGEventTimestamp = 0
 
     private func holdDuration(until event: CGEvent) -> TimeInterval {
@@ -71,63 +75,71 @@ final class Hotkey {
         tap = nil
         source = nil
         isRunning = false
-        held = false
+        heldKey = nil
     }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) {
+    private func press(_ code: Int64, _ event: CGEvent) {
+        heldKey = code
+        pressedStamp = event.timestamp
+        let id = code == keyCode ? nil : holds[code]
+        DispatchQueue.main.async { self.onPress?(id) }
+    }
+
+    private func release(_ event: CGEvent) {
+        heldKey = nil
+        let duration = holdDuration(until: event)
+        DispatchQueue.main.async { self.onRelease?(duration) }
+    }
+
+    /// Another key went down, so the held key was part of a shortcut: drop its dictation.
+    private func cancelHeld() {
+        guard heldKey != nil else { return }
+        heldKey = nil
+        DispatchQueue.main.async { self.onCancel?() }
+    }
+
+    /// Not private, so tests can send it keys.
+    func handle(_ type: CGEventType, _ event: CGEvent) {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .flagsChanged:
             guard !suspended else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
-            guard let keyCode, code == keyCode, let flag = Self.flag(for: code) else { return }
+            guard code == keyCode || holds[code] != nil, let flag = Self.flag(for: code) else { return }
             let down = event.flags.contains(flag)
-            if down && !held {
-                held = true
-                pressedStamp = event.timestamp
-                DispatchQueue.main.async { self.onPress?() }
-            } else if !down && held {
-                held = false
-                let duration = holdDuration(until: event)
-                DispatchQueue.main.async { self.onRelease?(duration) }
-            }
+            if down && heldKey == nil { press(code, event) } else if !down && heldKey == code { release(event) }
         case .keyDown:
             guard !suspended else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if code == 53 { DispatchQueue.main.async { self.onEscape?() } }
-            // A custom non-modifier key (F13, F5…): key down starts, key up (below) finishes.
-            if let keyCode, code == keyCode, Self.flag(for: code) == nil {
-                if !repeated && !held {
-                    held = true
-                    pressedStamp = event.timestamp
-                    DispatchQueue.main.async { self.onPress?() }
-                }
+            // A non-modifier key (F13, F5…): key down starts, key up (below) finishes.
+            if heldKey == code { return }
+            if Self.flag(for: code) == nil, code == keyCode || (holds[code] != nil && Self.modifiers(event.flags) == 0) {
+                if !repeated && heldKey == nil { press(code, event) }
                 return
             }
             if !repeated, let c = pasteLast, Self.matches(c, code, event.flags) {
+                cancelHeld()
                 DispatchQueue.main.async { self.onRepaste?() }
                 return
             }
             if !repeated, let c = raw, Self.matches(c, code, event.flags) {
+                cancelHeld()
                 DispatchQueue.main.async { self.onRaw?() }
                 return
             }
             if !repeated, let id = combos.first(where: { Self.matches($0.value, code, event.flags) })?.key {
+                cancelHeld()
                 DispatchQueue.main.async { self.onCombo?(id) }
                 return
             }
-            guard held else { return }
-            held = false
-            DispatchQueue.main.async { self.onCancel?() }
+            cancelHeld()
         case .keyUp:
-            guard !suspended, held, let keyCode else { return }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
-            guard code == keyCode, Self.flag(for: code) == nil else { return }
-            held = false
-            let duration = holdDuration(until: event)
-            DispatchQueue.main.async { self.onRelease?(duration) }
+            guard !suspended, heldKey == code, Self.flag(for: code) == nil else { return }
+            release(event)
         default:
             break
         }

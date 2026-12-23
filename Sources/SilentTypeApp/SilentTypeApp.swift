@@ -362,6 +362,17 @@ enum PageSnapshots {
                     let session = VoiceScoreSession(engine: engine, installed: [], showing: phase, score: VoiceScore.load())
                     await save(VoiceScoreSheet(session: session, preview: true, close: {}), nil, dir.appendingPathComponent("\(look)-voice-score-\(name).png"))
                 }
+                for tab in ["General", "Shortcuts", "Privacy"] {
+                    UserDefaults.standard.set(tab, forKey: "debugSettingsTab")
+                    await save(MainWindow(engine: engine, page: .settings), NSSize(width: 860, height: 900), dir.appendingPathComponent("\(look)-settings-\(tab.lowercased()).png"))
+                }
+                UserDefaults.standard.removeObject(forKey: "debugSettingsTab")
+                let ai = await AIChoices.load(engine.settings)
+                await save(PromptEditor(engine: engine, preset: PromptPreset(name: "", instruction: ""), ai: ai), nil, dir.appendingPathComponent("\(look)-prompt-new.png"))
+                if let p = engine.settings.prompts.first(where: { $0.shortcut != nil }) ?? engine.settings.prompts.first {
+                    await save(PromptEditor(engine: engine, preset: p, ai: ai), nil, dir.appendingPathComponent("\(look)-prompt-edit.png"))
+                }
+                await save(AppModeSheet(engine: engine, target: .app("com.apple.mail")), nil, dir.appendingPathComponent("\(look)-app-mode.png"))
                 await save(MenuView(engine: engine, open: { _ in }), nil, dir.appendingPathComponent("\(look)-menu.png"))
                 for step in WelcomeView.Step.allCases {
                     UserDefaults.standard.set(step.rawValue, forKey: "welcomeStep")
