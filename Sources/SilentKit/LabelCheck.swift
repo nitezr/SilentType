@@ -18,6 +18,20 @@ public enum LabelCheck {
         !Learning.words(label).isEmpty && matches(label, language: Languages.english)
     }
 
+    /// The part of `heard` that a video shows when it starts after the sound. `rest` is the same
+    /// recording heard again from where the video starts, so it can miss opening words but also
+    /// mishear others. Only missing opening words are taken off; the other words stay as first heard.
+    /// nil when the two hearings disagree so much that neither is a safe label.
+    public static func seen(_ heard: String, rest: String) -> String? {
+        let words = heard.split(whereSeparator: \.isWhitespace)
+        var best = (skipped: 0, match: 0.0)
+        for skipped in 0..<min(words.count, 8) {
+            let match = Learning.wordAccuracy(reference: words.dropFirst(skipped).joined(separator: " "), hypothesis: rest)
+            if match > best.match { best = (skipped, match) }
+        }
+        return best.match >= 0.6 ? words.dropFirst(best.skipped).joined(separator: " ") : nil
+    }
+
     /// False when `text` is clearly in another language than the one you dictate in. `names` are
     /// words of yours that belong to no language, such as people and products.
     public static func matches(_ text: String, language: String, ignoring names: [String] = []) -> Bool {
