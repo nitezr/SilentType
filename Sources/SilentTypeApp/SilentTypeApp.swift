@@ -351,7 +351,7 @@ enum PageSnapshots {
             let engine = DictationEngine()
             for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 app.appearance = NSAppearance(named: name)
-                for page in MainWindow.Page.main + [.learning, .airpods] {
+                for page in MainWindow.Page.main + [.learning] {
                     await save(MainWindow(engine: engine, page: page), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-\(page.rawValue).png"))
                 }
                 await save(MenuView(engine: engine, open: { _ in }), nil, dir.appendingPathComponent("\(look)-menu.png"))

@@ -59,7 +59,6 @@ final class PracticeSession: ObservableObject, Identifiable {
         var pixels: [UInt8]
         var face: [UInt8]?
         var count: Int
-        var motion: [HeadMotion.Sample]
     }
 
     init(engine: DictationEngine, lines: [PracticeLine], showing phase: Phase = .ready, mouth: CGImage? = nil, silently: Bool = false) {
@@ -134,10 +133,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         open = false
         if let spaceKey { NSEvent.removeMonitor(spaceKey) }
         spaceKey = nil
-        if phase == .reading {
-            if !silently { _ = audio.stop() }
-            _ = engine.headMotion.stop()
-        }
+        if phase == .reading && !silently { _ = audio.stop() }
         camera.stop()
         MediaControl.end()
         engine.shortcutsPaused = false
@@ -168,7 +164,6 @@ final class PracticeSession: ObservableObject, Identifiable {
                 return
             }
         }
-        if engine.settings.airpodsMotion && HeadMotion.authorized { engine.headMotion.start() }
         clip.reset()
         framesSeen = 0
         phase = .reading
@@ -177,12 +172,11 @@ final class PracticeSession: ObservableObject, Identifiable {
     private func finish() {
         guard let line else { return }
         let samples = silently ? [] : audio.stop()
-        let motion = engine.headMotion.stop()
         let faceShare = Double(clip.crops.count) / Double(max(1, framesSeen))
         guard faceShare > 0.6, let frames = clip.resampledFrames() else { phase = .again(.noMouth); return }
         guard frames.count >= ClipStore.frameRange.lowerBound else { phase = .again(.tooShort); return }
         guard frames.count <= ClipStore.frameRange.upperBound else { phase = .again(.tooLong); return }
-        let reading = Reading(pixels: frames.pixels, face: frames.face, count: frames.count, motion: motion)
+        let reading = Reading(pixels: frames.pixels, face: frames.face, count: frames.count)
         if silently {
             // Nothing to listen to, so check that you mouthed something, and for long enough to be
             // the whole sentence (0.12 s a word is faster than anyone reads).
@@ -222,7 +216,6 @@ final class PracticeSession: ObservableObject, Identifiable {
             phase = .again(.notSaved)
             return
         }
-        ClipStore.saveMotion(reading.motion, for: stored.id)
         lastClip = stored
         saved += 1
         seconds += Double(stored.frameCount) / MouthClip.framesPerSecond
