@@ -11,6 +11,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { PillSnapshots.render(to: URL(fileURLWithPath: dir)) }
             return
         }
+        if let dir = ProcessInfo.processInfo.environment["SILENTTYPE_RENDER_PAGES"] {
+            MainActor.assumeIsolated { PageSnapshots.render(to: URL(fileURLWithPath: dir)) }
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_HEAR"] {
             Task.detached { await HearCheck.run(folder) }
             dispatchMain()
@@ -334,14 +338,67 @@ enum PillSnapshots {
 }
 
 
+/// Development aid: draws the main pages, the setup steps and the menu to PNGs at the smallest
+/// window size, light and dark (`SILENTTYPE_RENDER_PAGES=<folder>`), then quits. The windows sit
+/// far off screen and never take focus. Point SILENTTYPE_HOME at sample data first.
+@MainActor
+enum PageSnapshots {
+    static func render(to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task {
+            let engine = DictationEngine()
+            for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                app.appearance = NSAppearance(named: name)
+                for page in MainWindow.Page.main + [.learning, .airpods] {
+                    await save(MainWindow(engine: engine, page: page), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-\(page.rawValue).png"))
+                }
+                await save(MenuView(engine: engine, open: { _ in }), nil, dir.appendingPathComponent("\(look)-menu.png"))
+                for step in WelcomeView.Step.allCases {
+                    UserDefaults.standard.set(step.rawValue, forKey: "welcomeStep")
+                    await save(WelcomeView(engine: engine, done: {}), NSSize(width: 760, height: 600), dir.appendingPathComponent("\(look)-setup-\(step.rawValue).png"))
+                }
+                UserDefaults.standard.removeObject(forKey: "welcomeStep")
+            }
+            exit(0)
+        }
+        app.run()
+    }
+
+    private static func save<V: View>(_ view: V, _ size: NSSize?, _ url: URL) async {
+        let host = NSHostingView(rootView: view)
+        let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size ?? host.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        try? await Task.sleep(for: .seconds(0.7))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            // The window's own background isn't part of its content, so paint it first.
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+                NSColor.windowBackgroundColor.setFill()
+                host.bounds.fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.close()
+    }
+}
+
 /// Development aid: transcribes every audio file in a folder (`SILENTTYPE_HEAR=<folder>`) with the
-/// chosen voice model, as heard at first and after the wrong-language check.
+/// chosen voice model: as heard at first, after the wrong-language check, and with your vocabulary.
 enum HearCheck {
     static func run(_ folder: String) async {
         let settings = Settings.load()
         let speech = SpeechEngine()
         await speech.prepare(model: settings.voiceModel, language: settings.primaryLanguage)
         print("model \(await speech.activeModel ?? "none"), language \(settings.primaryLanguage)")
+        let words = Vocabulary.load().allTerms
         let files = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
         for file in files.sorted(by: { $0.path < $1.path }) {
             guard let samples = try? AudioRecorder.load(file) else { continue }
@@ -349,6 +406,11 @@ enum HearCheck {
             let start = Date()
             let heard = (try? await speech.hear(samples)) ?? "failed"
             print("\(file.lastPathComponent)\n   first: \(first)\n   typed: \(heard)  (\(String(format: "%.2f", Date().timeIntervalSince(start))) s)")
+            await speech.setVocabulary(words)
+            let again = Date()
+            let biased = (try? await speech.transcribe(samples)) ?? "failed"
+            print("   words: \(biased)  (\(String(format: "%.2f", Date().timeIntervalSince(again))) s, \(words.count) words)")
+            await speech.setVocabulary([])
         }
         exit(0)
     }

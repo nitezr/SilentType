@@ -1,7 +1,7 @@
 import Foundation
 
-/// Optional cloud cleanup with the user's own key. Only the recognised text, vocabulary and screen
-/// context go out, never audio or video, and only when the user picks one of these engines.
+/// Optional cloud cleanup with the user's own key. Only the recognised text, your prompt
+/// and your vocabulary go out, never audio, video or anything read from your screen, and only when the user picks one of these engines.
 
 public struct OpenAICleanup: CleanupService {
     public let name: String
@@ -16,6 +16,7 @@ public struct OpenAICleanup: CleanupService {
     }
 
     public func clean(_ request: CleanupRequest) async throws -> String {
+        let request = request.withoutScreen
         var messages: [[String: String]] = [["role": "system", "content": CleanupPrompt.system(request)]]
         for (q, a) in CleanupPrompt.examples(request.source) {
             messages.append(["role": "user", "content": q])
@@ -51,6 +52,7 @@ public struct AnthropicCleanup: CleanupService {
     }
 
     public func clean(_ request: CleanupRequest) async throws -> String {
+        let request = request.withoutScreen
         var messages: [[String: String]] = []
         for (q, a) in CleanupPrompt.examples(request.source) {
             messages.append(["role": "user", "content": q])

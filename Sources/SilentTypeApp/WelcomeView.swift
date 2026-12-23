@@ -9,14 +9,13 @@ struct WelcomeView: View {
     let done: () -> Void
 
     enum Step: Int, CaseIterable {
-        case hello, permissions, tryIt, voice, lips, ready
+        case hello, permissions, tryIt, voice, ready
         var label: String {
             switch self {
             case .hello: return "Hello"
             case .permissions: return "Permissions"
             case .tryIt: return "Try it"
             case .voice: return "Voice"
-            case .lips: return "Lips"
             case .ready: return "Ready"
             }
         }
@@ -42,7 +41,6 @@ struct WelcomeView: View {
                 case .permissions: PermissionsStep(engine: engine, granted: granted, skipped: $skipped)
                 case .tryIt: TryItStep(engine: engine, heard: heardSomething)
                 case .voice: VoiceStep(engine: engine, downloads: downloads)
-                case .lips: LipsStep(engine: engine)
                 case .ready: ReadyStep(engine: engine)
                 }
             }
@@ -128,11 +126,11 @@ private struct HelloStep: View {
             Spacer(minLength: 34)
             AppIconView(size: 96)
                 .shadow(color: Theme.violet.opacity(0.55), radius: 28, y: 8)
-            Text("Talk now. Go silent later.")
+            Text("Talk instead of typing.")
                 .font(.system(size: 32, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
                 .padding(.top, 22)
-            Text("SilentType types what you say. Every time you dictate, it also learns how your lips move, so one day it can type words you only mouth.")
+            Text("Hold a key, say it, let go. SilentType tidies up what you said and types it at your cursor, in any app.")
                 .font(.system(size: 15))
                 .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
@@ -140,9 +138,9 @@ private struct HelloStep: View {
                 .padding(.top, 10)
 
             HStack(spacing: 14) {
-                StoryCard(index: 1, symbol: "waveform", title: "Talk", text: "Hold a key, speak, and the text lands at your cursor.", lit: beat == 0)
-                StoryCard(index: 2, symbol: "mouth", title: "It learns", text: "Your lips and AirPods motion are saved with each dictation, on this Mac.", lit: beat == 1)
-                StoryCard(index: 3, symbol: "speaker.slash", title: "Go silent", text: "Mouth the words once its measured score is good enough for you.", lit: beat == 2)
+                StoryCard(index: 1, symbol: "waveform", title: "Talk", text: "Hold a key and speak. Speech becomes text on this Mac.", lit: beat == 0)
+                StoryCard(index: 2, symbol: "wand.and.stars", title: "It tidies", text: "Fillers go, punctuation appears, and your own names are spelled right.", lit: beat == 1)
+                StoryCard(index: 3, symbol: "text.cursor", title: "It types", text: "The text lands at your cursor: chat, mail, notes or code.", lit: beat == 2)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 30)
@@ -150,7 +148,7 @@ private struct HelloStep: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "shippingbox").foregroundStyle(Theme.pink)
-                Text("The app is 28 MB with no models inside. Nothing downloads unless you click Download.")
+                Text("The app comes with no models inside. Nothing downloads unless you click Download.")
                     .foregroundStyle(.white.opacity(0.8))
                     .lineLimit(1).fixedSize()
             }
@@ -298,7 +296,7 @@ private struct PermissionCard: View {
     private var withoutIt: String {
         switch permission {
         case .microphone: return "Without it: SilentType can't hear you, so voice dictation won't work."
-        case .camera: return "Without it: dictation still works, but SilentType can't learn your lips or go silent."
+        case .camera: return "Without it: voice dictation works the same. Lip learning and Silent mode stay off."
         case .inputMonitoring: return "Without it: holding the dictation key does nothing."
         case .accessibility: return "Without it: cleanup can't see the app you're in, so text fits the context less well."
         case .paste: return "Without it: text is copied and you press ⌘V yourself."
@@ -363,7 +361,7 @@ private struct TryItStep: View {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(Theme.green)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("It worked.").font(.system(size: 13.5, weight: .semibold))
-                        Text("Heard by \(last.engine). Your lips were saved with it for learning.")
+                        Text("Heard by \(last.engine).")
                             .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     }
                 }
@@ -489,88 +487,7 @@ private struct VoiceStep: View {
     }
 }
 
-// MARK: - Step 4: lips and motion
-
-private struct LipsStep: View {
-    @ObservedObject var engine: DictationEngine
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            StepTitle(title: "Teach it your lips",
-                      subtitle: "While you dictate by voice, SilentType quietly collects what it needs to learn silent dictation.")
-            HStack(alignment: .top, spacing: 14) {
-                LearnCard(symbol: "mouth", title: "Lips", text: "Small grey pictures of your mouth, saved with each dictation. The camera light shows while you dictate.",
-                          isOn: Binding(get: { engine.settings.learnLips }, set: { v in engine.update { $0.learnLips = v } }))
-                LearnCard(symbol: "airpodspro", title: "AirPods motion", text: "If you wear AirPods Pro, their motion sensors pick up jaw movement. About 1 KB a second.",
-                          isOn: Binding(get: { engine.settings.airpodsMotion }, set: { v in engine.update { $0.airpodsMotion = v } }))
-            }
-            HStack(spacing: 16) {
-                ZStack {
-                    Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-                    Text("\(engine.clipCount)").font(.system(size: 15, weight: .bold).monospacedDigit())
-                }
-                .frame(width: 56, height: 56)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.system(size: 14, weight: .semibold))
-                    Text("SilentType checks how much of your lip reading it gets right every 10 dictations. How fast that improves differs from person to person, so go by the score.")
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-            HStack(spacing: 12) {
-                Image(systemName: "shippingbox").foregroundStyle(Theme.violet)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Lip reading model, \(LipModelPackage.sizeMB) MB").font(.system(size: 13.5, weight: .semibold))
-                    Text("Only needed when you're ready to go silent. You can get it later from Models.")
-                        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if let p = engine.lipDownload {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        ProgressView(value: p).frame(width: 110)
-                        Text("\(Int(p * Double(LipModelPackage.sizeMB))) of \(LipModelPackage.sizeMB) MB")
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-                    }
-                } else if engine.lipModelReady {
-                    Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.green).font(.system(size: 12.5, weight: .medium))
-                } else {
-                    Button("Download now") { engine.downloadLipModel() }.buttonStyle(QuietButtonStyle())
-                }
-            }
-            .padding(14)
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.08)))
-            if let e = engine.lipDownloadError { Text(e).font(.caption).foregroundStyle(.red) }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 40).padding(.top, 14)
-    }
-}
-
-private struct LearnCard: View {
-    let symbol: String
-    let title: String
-    let text: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: symbol).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.violet)
-                Text(title).font(.system(size: 14, weight: .semibold))
-                Spacer()
-                Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
-            }
-            Text(text).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-// MARK: - Step 5: ready
+// MARK: - Step 4: ready
 
 private struct ReadyStep: View {
     @ObservedObject var engine: DictationEngine
@@ -588,7 +505,7 @@ private struct ReadyStep: View {
                 Divider()
                 cheat("esc", "Cancel a dictation")
                 Divider()
-                cheat("Models", "Download better voice, lip or cleanup models any time")
+                cheat("Models", "Download better voice or cleanup models any time")
             }
             .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .frame(maxWidth: 520)

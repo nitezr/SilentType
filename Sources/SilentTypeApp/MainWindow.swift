@@ -5,7 +5,7 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, history, models, writing, vocabulary, learning, settings, airpods
+        case home, history, models, writing, vocabulary, settings, labs, learning, airpods
         var id: String { rawValue }
 
         var title: String {
@@ -15,6 +15,7 @@ struct MainWindow: View {
             case .models: return "Models"
             case .learning: return "Lip learning"
             case .airpods: return "Motion learning"
+            case .labs: return "Labs"
             case .vocabulary: return "Vocabulary"
             case .writing: return "Writing style"
             case .settings: return "Settings"
@@ -28,6 +29,7 @@ struct MainWindow: View {
             case .models: return "cpu"
             case .learning: return "mouth"
             case .airpods: return "airpodspro"
+            case .labs: return "flask"
             case .vocabulary: return "character.book.closed"
             case .writing: return "text.alignleft"
             case .settings: return "gearshape"
@@ -43,12 +45,16 @@ struct MainWindow: View {
             case .vocabulary: return nil
             case .learning: return nil
             case .airpods: return nil
+            case .labs: return "Experiments that aren't reliable yet. Voice dictation doesn't depend on them."
             case .settings: return nil
             case .home: return nil
             }
         }
 
-        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .learning, .airpods, .settings]
+        static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .settings, .labs]
+
+        /// The sidebar row this page belongs to. Experiments open from Labs.
+        var sidebar: Page { self == .learning || self == .airpods ? .labs : self }
     }
 
     @ObservedObject var engine: DictationEngine
@@ -56,10 +62,10 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $page) {
+            List(selection: Binding(get: { page.sidebar }, set: { page = $0 })) {
                 ForEach(Page.main) { p in
                     Label(p.title, systemImage: p.symbol)
-                        .font(.system(size: 13, weight: page == p ? .semibold : .regular))
+                        .font(.system(size: 13, weight: page.sidebar == p ? .semibold : .regular))
                         .padding(.vertical, 2)
                         .tag(p)
                 }
@@ -72,6 +78,10 @@ struct MainWindow: View {
         } detail: {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.xl) {
+                    if page.sidebar != page {
+                        Button { page = page.sidebar } label: { Label(page.sidebar.title, systemImage: "chevron.left") }
+                            .buttonStyle(.link)
+                    }
                     PageHeader(title: page.title, subtitle: page.subtitle)
                     switch page {
                     case .home: HomePage(engine: engine, go: { page = $0 })
@@ -79,6 +89,7 @@ struct MainWindow: View {
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
                     case .airpods: AirPodsPage(engine: engine)
+                    case .labs: LabsPage(engine: engine, go: { page = $0 })
                     case .vocabulary: VocabularyView(embedded: true)
                     case .writing: WritingPage(engine: engine)
                     case .settings: SettingsPage(engine: engine, go: { page = $0 })
@@ -175,16 +186,7 @@ struct HomePage: View {
             PasteBlockedBanner()
             StatsStrip(stats: engine.stats, transcribe: { showFile = true })
 
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "How you dictate", detail: engine.settings.inputMode.explanation)
-                Picker("", selection: Binding(get: { engine.settings.inputMode },
-                                              set: { m in engine.update { $0.inputMode = m } })) {
-                    ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 360)
-            }
+            if engine.settings.silentLab { SilentSwitch(engine: engine) }
 
             Card {
                 HStack(spacing: 12) {
@@ -363,6 +365,69 @@ struct Fact: View {
     }
 }
 
+// MARK: - Labs
+
+/// The Voice or Silent switch, shown on Home and in Labs once the Silent mode experiment is on.
+struct SilentSwitch: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            SectionTitle(title: "How you dictate", detail: engine.settings.inputMode.explanation)
+            Picker("", selection: Binding(get: { engine.settings.inputMode }, set: { m in engine.update { $0.inputMode = m } })) {
+                ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 240)
+        }
+    }
+}
+
+/// Everything about lips and motion lives here until a test on silent sentences shows it works.
+struct LabsPage: View {
+    @ObservedObject var engine: DictationEngine
+    let go: (MainWindow.Page) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xl) {
+            VStack(alignment: .leading, spacing: Space.s) {
+                SectionTitle(title: "Silent mode", detail: "Mouth your words without a sound and the camera reads your lips. English only.")
+                Card(rows: true) {
+                    OptionRow(title: "Silent mode", help: silentHelp) {
+                        Toggle("", isOn: Binding(get: { engine.settings.silentLab }, set: { v in engine.update { $0.silentLab = v } }))
+                            .labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Lip learning", help: "Your score, reading practice, and tuning the lip model to you. \(engine.settings.learnLips ? "Learning while you dictate by voice" : "Learning is off"), \(engine.clipCount) clip\(engine.clipCount == 1 ? "" : "s") saved.") {
+                        Button("Open") { go(.learning) }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
+            if engine.settings.silentLab { SilentSwitch(engine: engine) }
+            VStack(alignment: .leading, spacing: Space.s) {
+                SectionTitle(title: "AirPods motion", detail: "Records how AirPods move while you talk. SilentType can't read words from it.")
+                Card(rows: true) {
+                    OptionRow(title: "Motion learning", help: "See live motion and choose whether to record it.") {
+                        Button("Open") { go(.airpods) }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
+        }
+        .onAppear { engine.refreshLearning() }
+    }
+
+    private var silentHelp: String {
+        if let check = engine.learning.silentCheck {
+            return "Reads \(LipPercent.text(check.wordAccuracy)) of your words right when you make no sound, before cleanup. Adds a Voice or Silent switch to Home and the menu bar."
+        }
+        if let spoken = engine.learning.latest {
+            return "Not measured without sound yet. When you speak aloud it reads \(LipPercent.text(spoken.wordAccuracy)) of your words from your lips, and silence is usually harder. Adds a Voice or Silent switch to Home and the menu bar."
+        }
+        return "Expect many mistakes. Adds a Voice or Silent switch to Home and the menu bar."
+    }
+}
+
 // MARK: - Lip learning
 
 struct LearningPage: View {
@@ -384,7 +449,7 @@ struct LearningPage: View {
                 ReadinessRing(accuracy: engine.learning.silentAccuracy)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.title2.bold())
-                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
+                    Text("When you dictate by voice with Learn my lips on, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -439,9 +504,6 @@ struct LearningPage: View {
                         Button("Switch to Silent") { engine.update { $0.inputMode = .silent } }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(engine.settings.inputMode == .silent || !engine.lipModelReady)
-                        Button("Try Whisper mode") { engine.update { $0.inputMode = .hybrid } }
-                            .buttonStyle(QuietButtonStyle())
-                            .disabled(engine.settings.inputMode == .hybrid || !engine.lipModelReady)
                         if engine.settings.inputMode != .voice {
                             Button("Back to Voice") { engine.update { $0.inputMode = .voice } }.buttonStyle(QuietButtonStyle())
                         }
@@ -494,7 +556,7 @@ struct LearningPage: View {
         }
         let pct = Int((acc * 100).rounded())
         switch acc {
-        case ..<0.5: return "Not ready yet. At \(pct)% it misses more than half of your words, and cleanup can't make up for that. Keep dictating by voice, or try Whisper mode, which uses your voice and lips together."
+        case ..<0.5: return "Not ready yet. At \(pct)% it misses more than half of your words, and cleanup can't make up for that. Keep dictating by voice."
         case ..<0.8: return "At \(pct)% expect mistakes in most sentences. Fine for short notes you'll check, but not yet a replacement for your voice."
         default: return "At \(pct)% SilentType reads most of what you mouth. Check what it types, and switch whenever you like."
         }
@@ -718,7 +780,7 @@ struct WritingPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only, never stored.")
+                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only: never stored, and never sent to cloud cleanup.")
                 Card(rows: true) {
                     OptionRow(title: "Use screen context", help: "Password fields and private apps are always skipped.") {
                         Toggle("", isOn: Binding(get: { engine.settings.screenContext }, set: { v in engine.update { $0.screenContext = v } }))
@@ -763,7 +825,7 @@ struct WritingPage: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own.")
+                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own. S1-mini only tidies, so when a prompt asks for more, Apple Intelligence runs it.")
                     Spacer()
                     Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
                 }
@@ -981,7 +1043,7 @@ struct SettingsPage: View {
 
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Camera", detail: "Used to learn and read your lips. On only while you dictate.")
+                SectionTitle(title: "Camera", detail: "Only used by the lip reading experiments in Labs, and only while you dictate.")
                 Card(rows: true) {
                     OptionRow(title: "Camera", help: "The Mac's built-in camera works best. iPhone cameras are never picked automatically.") {
                         Picker("", selection: Binding(get: { engine.settings.cameraID ?? "" },
@@ -1056,7 +1118,7 @@ struct SettingsPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Lip data", detail: "Short mouth clips from your dictations, used only to learn your lips. Kept on this Mac.")
                 Card(rows: true) {
-                    OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Lip learning.") {
+                    OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Labs › Lip learning.") {
                         Button("Manage…") { go(.learning) }.buttonStyle(QuietButtonStyle())
                     }
                 }
@@ -1156,7 +1218,7 @@ struct KeyField: View {
                     .foregroundStyle(result.ok ? Theme.green : .orange)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Stored in your Mac's Keychain. Only the recognised text is sent, never audio or video.")
+                Text("Stored in your Mac's Keychain. Only the recognised text and your vocabulary are sent, never audio, video or your screen.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

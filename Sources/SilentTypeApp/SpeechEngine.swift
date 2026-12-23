@@ -116,7 +116,8 @@ actor SpeechEngine {
             for case let a as AppleSpeech in otherApple.values { await a.setVocabulary(vocabulary) }
         }
         if let nemotron { await nemotron.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) }) }
-        guard let manager, loadedModel == "parakeet-tdt-v3" else { return }
+        // Only the v3 family (v3 and Ultra) can listen for your words.
+        guard let manager, let id = loadedModel, VoiceDownloads.version(for: id)?.isV3Family == true else { return }
         await manager.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) })
     }
 

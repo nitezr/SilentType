@@ -4,7 +4,7 @@ import ApplicationServices
 
 /// The macOS permissions SilentType needs, and how to ask for each.
 enum Permission: String, CaseIterable, Identifiable {
-    case microphone, camera, inputMonitoring, accessibility, paste
+    case microphone, inputMonitoring, accessibility, camera, paste
 
     var id: String { rawValue }
 
@@ -31,7 +31,7 @@ enum Permission: String, CaseIterable, Identifiable {
     var why: String {
         switch self {
         case .microphone: return "To hear you while you dictate. Audio is turned into text on this Mac and never saved or sent."
-        case .camera: return "To learn and read your lips. Only small grey mouth pictures are kept, on this Mac."
+        case .camera: return "Optional. For lip reading, an experiment in Labs. While you dictate, SilentType keeps small grey mouth pictures on this Mac to learn from. The camera light shows when it's on."
         case .inputMonitoring: return "To notice when you hold the dictation key. SilentType ignores every other key."
         case .accessibility: return "To read the text around your cursor and the app you're in."
         case .paste: return "To press ⌘V for you. Turn SilentType on in System & App Protection Override, then restart SilentType."
@@ -48,7 +48,9 @@ enum Permission: String, CaseIterable, Identifiable {
         }
     }
 
-    static var allGranted: Bool { allCases.allSatisfy(\.isGranted) }
+    /// Everything voice dictation uses. The camera is only for the lip reading experiment,
+    /// which asks for it when you use it.
+    static var allGranted: Bool { allCases.filter { $0 != .camera }.allSatisfy(\.isGranted) }
 
     /// Shows the system prompt the first time; afterwards opens the right pane of System Settings.
     @MainActor

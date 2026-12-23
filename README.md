@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="SilentType: type with your lips, no sound needed" width="100%">
+  <img src="docs/assets/banner.svg" alt="SilentType" width="100%">
 </p>
 
 <p align="center">
@@ -9,20 +9,16 @@
   <img alt="MCP" src="https://img.shields.io/badge/AI%20agents-MCP%20%2B%20CLI-8B5CFF?style=flat-square">
 </p>
 
-**SilentType is dictation that learns to read your lips.** It starts as fast voice dictation: hold a key, talk, let go, and the text appears at your cursor in any app. Every time you dictate, it also learns how your lips move. It measures how many of your words it reads right from your lips alone, so you can see when it's good enough to switch the voice off. Lip reading is still early: expect mistakes, and go by your own score.
+**SilentType is fast, private voice dictation for the Mac.** Hold a key, talk, let go, and the text appears at your cursor in any app. Speech is turned into text on your Mac. SilentType also includes an experiment, in Labs: Silent mode, which reads your lips so you can dictate without a sound. It still gets many words wrong, so it's off until you turn it on.
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Hold the key, speak or mouth your words, the text is typed for you" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="Hold the key, say your words, the text is typed for you" width="100%">
 </p>
 
 ## Features
 
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
-- **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
-- **Reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
-- **Tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
-- **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
-- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
+- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends only the recognised text and your vocabulary, never audio, video or your screen.
 - **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
@@ -36,6 +32,10 @@
 - **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
 - **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
 - **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
+- **Labs: learns your lips as you go.** With the camera allowed, each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
+- **Labs: reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
+- **Labs: tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
+- **Labs: Silent mode.** Mouth your words and the camera reads your lips. English only.
 
 ## How it works
 
@@ -54,9 +54,9 @@ flowchart LR
     L --> P
 ```
 
-1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
-3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
+1. **Voice:** speech is transcribed on your Mac, tidied, and pasted. If you allowed the camera and Learn my lips is on, it also keeps a 96×96 grey clip of your mouth, labelled with the transcript.
+2. **Lip learning (Labs):** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+3. **Silent mode (Labs):** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |
 |---|---|---|
@@ -67,8 +67,8 @@ flowchart LR
 | **Apple Intelligence** (default) | Cleanup | On device, built into macOS 26 |
 | **S1-mini** by Superwhisper | Cleanup (optional 484 MB download) | On device, built in via llama.cpp |
 | **Ollama** | Cleanup | On device, any model you already have installed |
-| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, text only |
-| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, text only |
+| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, words and vocabulary only |
+| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, words and vocabulary only |
 
 ## Connect an AI agent
 
@@ -128,7 +128,8 @@ scripts/build-app.sh --install
 
 ## Roadmap
 
-- Whisper mode: combine lips with a quiet whisper for higher accuracy
+- Measure voice accuracy inside the app
+- Silent mode leaves Labs when it reads 80% of words right on sentences mouthed without sound
 - More languages, starting with Hindi and Hinglish
 
 ## Inspired by

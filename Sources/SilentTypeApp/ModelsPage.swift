@@ -20,7 +20,7 @@ struct ModelsPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
-            PageTabs(items: [("Dictation", Section.voice), ("Lip reading", .lips), ("AI cleanup", .cleanup)], selection: $section)
+            PageTabs(items: [("Dictation", Section.voice), ("AI cleanup", .cleanup), ("Lip reading (Labs)", .lips)], selection: $section)
                 .padding(.top, -Space.s)
             HStack(alignment: .firstTextBaseline, spacing: Space.l) {
                 Text(subtitle).font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
