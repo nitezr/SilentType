@@ -51,6 +51,8 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { QuitCheck.run() }
             return
         }
+        // Before AppDelegate, which starts loading the models.
+        ModelCache.clearIfLarge()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -654,7 +656,10 @@ enum TuneTrial {
                     let out = scratch.appendingPathComponent("\(UUID().uuidString)", isDirectory: true)
                     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
                     try trainer.save(to: out.appendingPathComponent("LipEncoder.mlmodelc"))
+                    let copies = ModelCache.copies()
                     let network = try CoreMLLipNetwork(folder: folder, personalEncoder: out)
+                    let extra = ModelCache.copies().subtracting(copies)
+                    defer { ModelCache.remove(extra) }
                     scores.merge(score(network, clips.filter { quarter[$0.label.lowercased()] == fold })) { a, _ in a }
                     try? FileManager.default.removeItem(at: out)
                 }

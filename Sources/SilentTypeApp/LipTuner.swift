@@ -105,8 +105,14 @@ enum LipTuner {
         defer { try? files.removeItem(at: staging) }
         try trainer.save(to: staging.appendingPathComponent("LipEncoder.mlmodelc"))
         trainer.forgetGraphs()
-        let tuned = try CoreMLLipNetwork(folder: folder, personalEncoder: staging)
-        let tunedScores = try await score(tuned, tests, "Checking the new model", 0.9, 1)
+        // macOS keeps a prepared copy of the model it loads here. The app loads the new model from its
+        // final place, so this copy is never used again.
+        let copies = ModelCache.copies()
+        var tuned: CoreMLLipNetwork? = try CoreMLLipNetwork(folder: folder, personalEncoder: staging)
+        let extra = ModelCache.copies().subtracting(copies)
+        defer { ModelCache.remove(extra) }
+        let tunedScores = try await score(tuned!, tests, "Checking the new model", 0.9, 1)
+        tuned = nil
 
         /// The average over the clips of `test` that were scored.
         func mean(_ scores: [String: Double], _ test: [LipClip]) -> Double {
