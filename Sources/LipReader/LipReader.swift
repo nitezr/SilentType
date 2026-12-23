@@ -34,10 +34,19 @@ public final class LipReader: @unchecked Sendable {
         try Task.checkCancellation()
         let mine = BeamSearch(network: network, tokens: tokens, options: wide)
         let theirs = BeamSearch(network: second.network, tokens: second.tokens, options: wide)
-        let encoded = try network.encode(clip)
-        let first = try mine.run(encoded)
+        // Side by side: the first reader's decoder uses the GPU, the second one's the CPU.
+        let networks = [network, second.network], searches = [mine, theirs]
+        let readings = Both<(EncodedClip, [BeamSearch.Result])>()
+        DispatchQueue.concurrentPerform(iterations: 2) { i in
+            autoreleasepool {
+                readings[i] = Result { let encoded = try networks[i].encode(clip); return (encoded, try searches[i].run(encoded)) }
+            }
+        }
+        try Task.checkCancellation()
+        let (encoded, first) = try readings[0].get()
         do {
-            return try combine(first, mine, encoded, with: second, theirs, clip)
+            let (encodedAgain, other) = try readings[1].get()
+            return try combine(first, mine, encoded, with: second, other, theirs, encodedAgain)
         } catch let error where !(error is CancellationError) {
             // The first reader's answer still stands when the second one fails.
             NSLog("Second lip reader failed: %@", String(describing: error))
@@ -45,11 +54,18 @@ public final class LipReader: @unchecked Sendable {
         }
     }
 
-    private func combine(_ first: [BeamSearch.Result], _ mine: BeamSearch, _ encoded: EncodedClip,
-                         with second: SecondReader, _ theirs: BeamSearch, _ clip: MouthClip) throws -> [BeamSearch.Result] {
-        let encodedAgain = try second.network.encode(clip)
-        let other = try theirs.run(encodedAgain)
+    /// One slot for each of two threads.
+    private final class Both<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [Result<Value, Error>?] = [nil, nil]
+        subscript(i: Int) -> Result<Value, Error> {
+            get { lock.withLock { values[i]! } }
+            set { lock.withLock { values[i] = newValue } }
+        }
+    }
 
+    private func combine(_ first: [BeamSearch.Result], _ mine: BeamSearch, _ encoded: EncodedClip, with second: SecondReader,
+                         _ other: [BeamSearch.Result], _ theirs: BeamSearch, _ encodedAgain: EncodedClip) throws -> [BeamSearch.Result] {
         var seen = Set<String>()
         let candidates = (first + other).compactMap { r -> (text: String, mine: [Int], theirs: [Int])? in
             // "<unk>" is a sound FLARE couldn't spell, not a word.
