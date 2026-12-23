@@ -335,13 +335,14 @@ enum PillSnapshots {
 
 
 /// Development aid: transcribes every audio file in a folder (`SILENTTYPE_HEAR=<folder>`) with the
-/// chosen voice model, as heard at first and after the wrong-language check.
+/// chosen voice model: as heard at first, after the wrong-language check, and with your vocabulary.
 enum HearCheck {
     static func run(_ folder: String) async {
         let settings = Settings.load()
         let speech = SpeechEngine()
         await speech.prepare(model: settings.voiceModel, language: settings.primaryLanguage)
         print("model \(await speech.activeModel ?? "none"), language \(settings.primaryLanguage)")
+        let words = Vocabulary.load().allTerms
         let files = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
         for file in files.sorted(by: { $0.path < $1.path }) {
             guard let samples = try? AudioRecorder.load(file) else { continue }
@@ -349,6 +350,11 @@ enum HearCheck {
             let start = Date()
             let heard = (try? await speech.hear(samples)) ?? "failed"
             print("\(file.lastPathComponent)\n   first: \(first)\n   typed: \(heard)  (\(String(format: "%.2f", Date().timeIntervalSince(start))) s)")
+            await speech.setVocabulary(words)
+            let again = Date()
+            let biased = (try? await speech.transcribe(samples)) ?? "failed"
+            print("   words: \(biased)  (\(String(format: "%.2f", Date().timeIntervalSince(again))) s, \(words.count) words)")
+            await speech.setVocabulary([])
         }
         exit(0)
     }
