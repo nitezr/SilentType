@@ -5,9 +5,11 @@ import Foundation
 public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     public enum LoadError: LocalizedError {
         case missing(String)
+        case invalidNumbers
         public var errorDescription: String? {
             switch self {
             case .missing(let name): return "The lip-reading model file \(name) is missing from the app."
+            case .invalidNumbers: return "The lip-reading model returned invalid numbers."
             }
         }
     }
@@ -78,6 +80,8 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
         guard let logp = out.featureValue(for: "logp")?.multiArrayValue else { throw LoadError.missing("decoder output") }
         let vocab = logp.shape[1].intValue
         let flat = Self.floats(logp)
+        // NaN compares false with everything, so it would quietly leave the candidates unranked.
+        guard !flat.contains(where: \.isNaN) else { throw LoadError.invalidNumbers }
         return (0..<prefixes.count).map { Array(flat[($0 * vocab)..<(($0 + 1) * vocab)]) }
     }
 

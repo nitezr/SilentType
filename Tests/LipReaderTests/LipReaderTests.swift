@@ -246,6 +246,17 @@ final class SecondReaderTests: XCTestCase {
         XCTAssertEqual(try best(0.98, 0.45), "hi", "the first reader is sure")
     }
 
+    func testAFailingSecondReaderLeavesTheFirstOnesAnswer() throws {
+        struct Broken: LipNetwork {
+            func encode(_ clip: MouthClip) throws -> EncodedClip { EncodedClip(frames: clip.frameCount, vocab: 4, ctc: [], memory: nil) }
+            func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] { throw CoreMLLipNetwork.LoadError.missing("numbers") }
+        }
+        let spell = self.spell
+        let reader = LipReader(network: Opinion(goesOn: 0.98), tokens: Self.table)
+        reader.second = SecondReader(network: Broken(), tokens: Self.table, encodeFirst: { spell($0) }, encodeSecond: { spell($0) })
+        XCTAssertEqual(try reader.read(clip).first?.text, "hi")
+    }
+
     func testFlareVocabulary() throws {
         let vocabulary = try FlareVocabulary("<blank>\n<s>\n<unk>\n▁hel\t-3\nlo\t-3\n▁hello\t-5\n▁\t-4\n<eos>\n")
         XCTAssertEqual(vocabulary.encoder.encode("Hello, hello"), [5, 5])

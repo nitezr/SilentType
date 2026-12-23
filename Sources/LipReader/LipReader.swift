@@ -34,8 +34,21 @@ public final class LipReader: @unchecked Sendable {
         try Task.checkCancellation()
         let mine = BeamSearch(network: network, tokens: tokens, options: wide)
         let theirs = BeamSearch(network: second.network, tokens: second.tokens, options: wide)
-        let encoded = try network.encode(clip), encodedAgain = try second.network.encode(clip)
-        let first = try mine.run(encoded), other = try theirs.run(encodedAgain)
+        let encoded = try network.encode(clip)
+        let first = try mine.run(encoded)
+        do {
+            return try combine(first, mine, encoded, with: second, theirs, clip)
+        } catch let error where !(error is CancellationError) {
+            // The first reader's answer still stands when the second one fails.
+            NSLog("Second lip reader failed: %@", String(describing: error))
+            return Array(first.prefix(options.results))
+        }
+    }
+
+    private func combine(_ first: [BeamSearch.Result], _ mine: BeamSearch, _ encoded: EncodedClip,
+                         with second: SecondReader, _ theirs: BeamSearch, _ clip: MouthClip) throws -> [BeamSearch.Result] {
+        let encodedAgain = try second.network.encode(clip)
+        let other = try theirs.run(encodedAgain)
 
         var seen = Set<String>()
         let candidates = (first + other).compactMap { r -> (text: String, mine: [Int], theirs: [Int])? in

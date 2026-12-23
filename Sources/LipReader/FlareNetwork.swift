@@ -13,13 +13,12 @@ public final class FlareNetwork: LipNetwork, @unchecked Sendable {
     public let vocabulary: FlareVocabulary
 
     public init(folder: URL) throws {
-        // The same split as CoreMLLipNetwork: 16-bit encoders overflow off the CPU, the decoder doesn't.
+        // CPU only. 16-bit encoders overflow off the CPU, and on the GPU this decoder returns NaN for
+        // every token (checked on an M5).
         let config = MLModelConfiguration()
         config.computeUnits = .cpuOnly
         encoder = try MLModel(contentsOf: try CoreMLLipNetwork.compiled("FlareEncoder", in: folder), configuration: config)
-        let decoderConfig = MLModelConfiguration()
-        decoderConfig.computeUnits = .cpuAndGPU
-        decoder = try MLModel(contentsOf: try CoreMLLipNetwork.compiled("FlareDecoder", in: folder), configuration: decoderConfig)
+        decoder = try MLModel(contentsOf: try CoreMLLipNetwork.compiled("FlareDecoder", in: folder), configuration: config)
         vocabulary = try FlareVocabulary(String(contentsOf: folder.appendingPathComponent("flare-vocab.txt"), encoding: .utf8))
     }
 
