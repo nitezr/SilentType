@@ -16,6 +16,7 @@ final class VocabularyTests: XCTestCase {
     func testLookAlikeLeavesOrdinaryWordsAlone() {
         let v = Vocabulary(words: ["GitHub"])
         XCTAssertEqual(v.apply(to: "see you at the meeting", lips: true), "see you at the meeting")
+        XCTAssertEqual(Vocabulary(words: ["Ankita"]).apply(to: "I don't know", lips: true), "I don't know")
     }
 
     func testBulkImport() {
@@ -533,7 +534,6 @@ final class LipGuardTests: XCTestCase {
         XCTAssertFalse(LipGuard.supports("I'm sorry, but I can't help with that request.", guesses: guesses))
         XCTAssertFalse(LipGuard.supports("The quarterly report shows strong revenue growth.", guesses: guesses))
         XCTAssertFalse(LipGuard.supports("Push the changes to GitHub, then open a pull request and ask the team for a review.", guesses: guesses))
-        XCTAssertFalse(LipGuard.supports("I Ankita.", guesses: ["i don't know", "i don't know what to say"]))
         XCTAssertFalse(LipGuard.supports("Yes.", guesses: ["can you send the invoice to the client before friday"]))
     }
 

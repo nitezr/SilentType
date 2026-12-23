@@ -171,6 +171,18 @@ public enum LookAlike {
     static let minimumSignature = 4
     static let minimumJoinedSignature = 3
 
+    /// How many letters differ between two phrases, ignoring case, spaces and punctuation.
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let x = Array(a.lowercased().filter(\.isLetter)), y = Array(b.lowercased().filter(\.isLetter))
+        var row = Array(0...y.count)
+        for i in x.indices {
+            var next = [i + 1]
+            for j in y.indices { next.append(min(row[j + 1] + 1, next[j] + 1, row[j] + (x[i] == y[j] ? 0 : 1))) }
+            row = next
+        }
+        return row[y.count]
+    }
+
     /// Replaces runs of 1–3 words whose signature matches one of `terms`.
     public static func correct(_ text: String, toward terms: [String]) -> String {
         let candidates = terms.compactMap { term -> (String, String)? in
@@ -192,6 +204,8 @@ public enum LookAlike {
                 // Similar length only: a long phrase shouldn't collapse into a short word.
                 let letters = core.filter(\.isLetter).count, termLetters = term.filter(\.isLetter).count
                 guard abs(letters - termLetters) * 3 <= max(termLetters, 3) else { continue }
+                // A short shape fits many everyday words ("don't know" looks like "Ankita"), so the spelling must be close too.
+                if sig.count < minimumSignature && distance(core, term) * 3 > termLetters { continue }
                 let trailing = String(words.last!.reversed().prefix { $0.isPunctuation }.reversed())
                 tokens.replaceSubrange(i..<(i + span), with: [term + trailing])
                 break
