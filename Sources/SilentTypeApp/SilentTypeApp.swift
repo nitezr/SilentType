@@ -19,6 +19,10 @@ enum SilentTypeMain {
             Task.detached { await HearCheck.run(folder) }
             dispatchMain()
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_MEDIA_CHECK"] != nil {
+            Task { @MainActor in await MediaCheck.run() }
+            RunLoop.main.run()
+        }
         if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_VOICE_SCORE"] {
             Task.detached { await VoiceScoreCheck.run(folder) }
             dispatchMain()
