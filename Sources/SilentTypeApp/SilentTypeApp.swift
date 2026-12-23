@@ -358,6 +358,8 @@ enum PageSnapshots {
                 for page in MainWindow.Page.main + [.learning] {
                     await save(MainWindow(engine: engine, page: page), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-\(page.rawValue).png"))
                 }
+                // Tall enough to show the voice score under the models.
+                await save(MainWindow(engine: engine, page: .models), NSSize(width: 860, height: 1300), dir.appendingPathComponent("\(look)-models-tall.png"))
                 for (name, phase) in [("ready", VoiceScoreSession.Phase.ready), ("again", .again(.different)), ("done", .done)] {
                     let session = VoiceScoreSession(engine: engine, installed: [], showing: phase, score: VoiceScore.load())
                     await save(VoiceScoreSheet(session: session, preview: true, close: {}), nil, dir.appendingPathComponent("\(look)-voice-score-\(name).png"))
