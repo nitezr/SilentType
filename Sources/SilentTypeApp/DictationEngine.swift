@@ -63,6 +63,8 @@ final class DictationEngine: ObservableObject {
     private var recording = false
     /// True after a quick tap: keep listening until the key is tapped again.
     @Published private(set) var handsFree = false
+    /// The one button shown with a problem in the pill, if any.
+    @Published private(set) var problemAction: PillAction?
     /// How the current dictation was started: the dictation key, or a shortcut that picks
     /// no cleanup, a prompt, or a language.
     private struct Session {
@@ -365,10 +367,10 @@ final class DictationEngine: ObservableObject {
         resetWork?.cancel()
         let mode = settings.inputMode
         if mode != .silent {
-            guard Permission.microphone.isGranted else { show(.problem("SilentType needs the microphone. Open Settings to allow it.")); return }
+            guard Permission.microphone.isGranted else { show(.problem("SilentType needs the microphone to hear you."), action: .permission(.microphone)); return }
             guard speechReady else { show(.problem(speechStatusText)); return }
         } else {
-            guard lipModelReady else { show(.problem("The lip model isn't installed yet.")); return }
+            guard lipModelReady else { show(.problem("Silent mode needs the lip model. Download it in Models."), action: .openPage(.models)); return }
         }
         snapshot = ScreenContext.capture(settings: settings)
         activeLanguage = settings.language(for: snapshot?.bundleID, prompt: session.prompt, forced: session.language)
@@ -384,7 +386,7 @@ final class DictationEngine: ObservableObject {
                 if mode == .silent { show(.problem(error.localizedDescription)); return }
             }
         } else if mode == .silent {
-            show(.problem("Silent mode needs the camera. Open Settings to allow it."))
+            show(.problem("Silent mode needs the camera to see your lips."), action: .permission(.camera))
             return
         }
         if mode != .silent {
@@ -565,7 +567,7 @@ final class DictationEngine: ObservableObject {
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
-            let pasted = pasteResult(Typer.type(text))
+            let pasted = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
             UsageStats.record(text: text, seconds: spoken)
             stats = UsageStats.load()
 
@@ -779,9 +781,32 @@ final class DictationEngine: ObservableObject {
 
     func refreshStats() { stats = UsageStats.load() }
 
+    /// Paste last, from the menu bar: hand focus back to the app you came from, then paste there.
+    func pasteLast(into app: NSRunningApplication?) {
+        guard last != nil, !recording else { return }
+        app?.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.repaste() }
+    }
+
+    /// Copies any dictation, from the menu bar's Recent list.
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Puts a microphone first in the order (the menu bar's Microphone list).
+    func useMicrophone(_ uid: String) {
+        update { s in
+            var order = AudioDevices.order(priority: s.micPriority)
+            order.removeAll { $0 == uid }
+            s.micPriority = [uid] + order
+            s.micUID = nil
+        }
+    }
+
     private func repaste() {
         guard let text = last?.text, !recording else { return }
-        _ = pasteResult(Typer.type(text))
+        _ = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
     }
 
     /// Paste problems are explained in the pill; the text is always on the clipboard.
@@ -792,11 +817,11 @@ final class DictationEngine: ObservableObject {
             pasteBlocked = false
             return true
         case .needsAccessibility:
-            show(.problem(Typer.accessibilityMessage))
+            show(.problem(Typer.accessibilityMessage), action: .permission(.accessibility))
             return false
         case .blockedByMacOS:
             pasteBlocked = true
-            show(.problem(Typer.blockedMessage))
+            show(.problem(Typer.blockedMessage), action: .permission(.paste))
             return false
         }
     }
@@ -817,11 +842,42 @@ final class DictationEngine: ObservableObject {
         return false
     }
 
-    private func show(_ phase: Phase) {
+    private func show(_ phase: Phase, action: PillAction? = nil) {
+        resetWork?.cancel()
         self.phase = phase
-        let work = DispatchWorkItem { [weak self] in self?.phase = .idle }
+        if case .problem = phase { problemAction = action } else { problemAction = nil }
+        let work = DispatchWorkItem { [weak self] in self?.phase = .idle; self?.problemAction = nil }
         resetWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (phase == .idle ? 0 : 2.5), execute: work)
+        let wait: Double
+        switch phase {
+        case .idle: wait = 0
+        case .problem: wait = 5
+        default: wait = 2.5
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    // MARK: Pill buttons
+
+    /// ✕ in the pill: stop listening and type nothing.
+    func pillCancel() { cancel() }
+
+    /// ✓ in the pill: stop listening and type what was heard.
+    func pillFinish() { if recording { finish() } }
+
+    /// The problem's button in the pill.
+    func pillAction() {
+        guard let action = problemAction else { return }
+        resetWork?.cancel()
+        phase = .idle
+        problemAction = nil
+        switch action {
+        case .permission(let p): Task { await p.request() }
+        case .openPage(let page):
+            NotificationCenter.default.post(name: .openMainWindow, object: nil)
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .openMainPage, object: page.rawValue) }
+        case .retryPaste: repaste()
+        }
     }
 
     private func receive(_ crop: MouthCrop?) {
@@ -848,4 +904,19 @@ final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var taken = false
     func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
+}
+
+/// The single button a pill problem can offer.
+enum PillAction: Equatable {
+    case permission(Permission)
+    case openPage(MainWindow.Page)
+    case retryPaste
+
+    var label: String {
+        switch self {
+        case .permission: return "Open Settings"
+        case .openPage(let page): return "Open \(page.title)"
+        case .retryPaste: return "Retry"
+        }
+    }
 }

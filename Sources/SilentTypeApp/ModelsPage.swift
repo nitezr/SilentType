@@ -40,6 +40,12 @@ struct ModelsPage: View {
             }
         }
         .onAppear(perform: refreshKeys)
+        .onReceive(NotificationCenter.default.publisher(for: .openModelsSection)) { note in
+            if let raw = note.object as? String, let s = Section(rawValue: raw) {
+                section = s
+                if s == .cleanup { source = .keys }
+            }
+        }
         .task {
             // Keep checking Ollama while this page is open, so a model you pull shows up by itself.
             while !Task.isCancelled {
