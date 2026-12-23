@@ -145,7 +145,8 @@ struct ModelsPage: View {
     }
 
     private var adapterStatus: String {
-        engine.learning.silentAccuracy.map { "In use \u{00B7} reads \(LipPercent.text($0)) of your words right" } ?? "In use"
+        guard let score = engine.learning.silentAccuracy else { return "In use" }
+        return "In use \u{00B7} reads \(LipPercent.text(score)) of your words right \(engine.learning.silentCheck == nil ? "when you speak" : "in silence")"
     }
 
     @ViewBuilder private func voiceActions(_ m: ModelInfo) -> some View {
