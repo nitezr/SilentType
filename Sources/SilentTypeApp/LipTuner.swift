@@ -58,13 +58,15 @@ enum LipTuner {
             }
             return scores
         }
-        let generalScores = try await score(general, plan.test, "Checking the general model", 0, 0.1)
+        let silent = plan.silentTest.count >= SilentCheck.minimum ? plan.silentTest : []
+        let tests = plan.test + silent
+        let generalScores = try await score(general, tests, "Checking the general model", 0, 0.1)
 
         var previousScores: [String: Double]?
         let personal = DictationEngine.personalFolder()
         // A model tuned outside the app may have learned from some of these, so skip those sentences.
-        let fair = state.unseen(clips).filter { clip in plan.test.contains { $0.id == clip.id } }
-        if let personal, fair.count >= TuningPlan.minimumTest {
+        let fair = state.unseen(clips).filter { clip in tests.contains { $0.id == clip.id } }
+        if let personal, fair.filter({ !$0.silent }).count >= TuningPlan.minimumTest {
             let current = try CoreMLLipNetwork(folder: folder, personalEncoder: personal)
             previousScores = try await score(current, fair, "Checking the model in use", 0.1, 0.2)
         }
@@ -98,18 +100,28 @@ enum LipTuner {
         defer { try? files.removeItem(at: staging) }
         try trainer.save(to: staging.appendingPathComponent("LipEncoder.mlmodelc"))
         let tuned = try CoreMLLipNetwork(folder: folder, personalEncoder: staging)
-        let tunedScores = try await score(tuned, plan.test, "Checking the new model", 0.9, 1)
+        let tunedScores = try await score(tuned, tests, "Checking the new model", 0.9, 1)
 
-        func mean(_ scores: [Double]) -> Double { scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count) }
+        /// The average over the clips of `test` that were scored.
+        func mean(_ scores: [String: Double], _ test: [LipClip]) -> Double {
+            let found = test.compactMap { scores[$0.id] }
+            return found.isEmpty ? 0 : found.reduce(0, +) / Double(found.count)
+        }
+        let spokenBefore = fair.filter { !$0.silent }
+        // Compare silent readings with the model in use only if it's fair on all of them.
+        let silentBefore = previousScores.flatMap { scores in silent.allSatisfy { scores[$0.id] != nil } ? mean(scores, silent) : nil }
+        let silentScores = silent.isEmpty ? nil : TuningResult.SilentScores(sentences: silent.count, general: mean(generalScores, silent),
+                                                                           tuned: mean(tunedScores, silent), previous: silentBefore)
         let result = TuningResult(date: Date(), learnedFrom: samples.count, sentences: plan.test.count,
-                                  general: mean(Array(generalScores.values)), tuned: mean(Array(tunedScores.values)),
-                                  previous: previousScores.map { mean(Array($0.values)) },
-                                  tunedOnSame: previousScores.map { mean($0.keys.compactMap { tunedScores[$0] }) })
+                                  general: mean(generalScores, plan.test), tuned: mean(tunedScores, plan.test),
+                                  previous: previousScores.map { mean($0, spokenBefore) },
+                                  tunedOnSame: previousScores.map { _ in mean(tunedScores, spokenBefore) }, silent: silentScores)
         guard result.kept else { return result }
 
         // 4. Swap it in.
         try PersonalTraining(before: result.general, after: result.tuned, train: samples.count, test: plan.test.count,
-                             total: clips.count, trainedThrough: last.date, version: UUID().uuidString).save(in: staging)
+                             total: clips.count, trainedThrough: last.date, version: UUID().uuidString,
+                             silentAfter: silentScores?.tuned, silentTest: silentScores?.sentences).save(in: staging)
         try Task.checkCancellation()
         let home = Store.modelsFolder.appendingPathComponent("Personal", isDirectory: true)
         if files.fileExists(atPath: home.path) {

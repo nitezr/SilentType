@@ -63,6 +63,8 @@ final class DictationEngine: ObservableObject {
     private var recording = false
     /// True after a quick tap: keep listening until the key is tapped again.
     @Published private(set) var handsFree = false
+    /// The one button shown with a problem in the pill, if any.
+    @Published private(set) var problemAction: PillAction?
     /// How the current dictation was started: the dictation key, or a shortcut that picks
     /// no cleanup, a prompt, or a language.
     private struct Session {
@@ -365,10 +367,10 @@ final class DictationEngine: ObservableObject {
         resetWork?.cancel()
         let mode = settings.inputMode
         if mode != .silent {
-            guard Permission.microphone.isGranted else { show(.problem("SilentType needs the microphone. Open Settings to allow it.")); return }
+            guard Permission.microphone.isGranted else { show(.problem("SilentType needs the microphone to hear you."), action: .permission(.microphone)); return }
             guard speechReady else { show(.problem(speechStatusText)); return }
         } else {
-            guard lipModelReady else { show(.problem("The lip model isn't installed yet.")); return }
+            guard lipModelReady else { show(.problem("Silent mode needs the lip model. Download it in Models."), action: .openPage(.models)); return }
         }
         snapshot = ScreenContext.capture(settings: settings)
         activeLanguage = settings.language(for: snapshot?.bundleID, prompt: session.prompt, forced: session.language)
@@ -384,7 +386,7 @@ final class DictationEngine: ObservableObject {
                 if mode == .silent { show(.problem(error.localizedDescription)); return }
             }
         } else if mode == .silent {
-            show(.problem("Silent mode needs the camera. Open Settings to allow it."))
+            show(.problem("Silent mode needs the camera to see your lips."), action: .permission(.camera))
             return
         }
         if mode != .silent {
@@ -404,8 +406,10 @@ final class DictationEngine: ObservableObject {
         startedAt = Date()
         phase = .listening
         MediaControl.begin(mode == .silent ? .keep : settings.mediaAction)
-        if settings.playSounds { Chime.start() }
-        if settings.liveDraft && mode != .silent { startDraft() }
+        // The camera takes a moment to start. In Silent mode the sound waits for it, so you don't
+        // mouth your first words before it can see them.
+        if settings.playSounds && mode != .silent { Chime.start() }
+        if settings.liveDraft { mode == .silent ? startLipDraft() : startDraft() }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.level = self?.audio.level ?? 0 }
         }
@@ -425,6 +429,27 @@ final class DictationEngine: ObservableObject {
                 await MainActor.run { if self?.recording == true { self?.draft = text } }
             }
         }
+    }
+
+    /// The same for Silent mode: reads your lips again about once a second while you mouth.
+    private func startLipDraft() {
+        draftTask?.cancel()
+        guard let reader else { return }
+        draftTask = Task.detached(priority: .userInitiated) { [weak self] in
+            var draft = LipDraft()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled, let crops = await self?.clip, let clip = crops.build(),
+                      let text = try? draft.update(clip, reader: reader), !Task.isCancelled else { continue }
+                await self?.showDraft(text)
+            }
+        }
+    }
+
+    private func showDraft(_ text: String) {
+        // The task may have been stopped while this waited for the main thread.
+        guard recording, !Task.isCancelled, !text.isEmpty else { return }
+        draft = text
     }
 
     private func stopDraft() {
@@ -466,6 +491,8 @@ final class DictationEngine: ObservableObject {
         let motion = headMotion.stop()
         let mode = settings.inputMode
         let samples = mode == .silent ? [] : audio.stop()
+        // How much you'd said before the camera first saw your mouth.
+        let unseen = max(0, (camera.firstMouth ?? 0) - (audio.firstSound ?? .infinity))
         guard Date().timeIntervalSince(startedAt) >= 0.35 else { phase = .idle; return }
 
         let crops = clip
@@ -544,16 +571,23 @@ final class DictationEngine: ObservableObject {
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
-            let pasted = pasteResult(Typer.type(text))
+            let pasted = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
+            if pasted {
+                show(.typed(text))
+                if style != .verbatim { corrections.watch(pasted: text, settings: settings) }
+            }
             UsageStats.record(text: text, seconds: spoken)
             stats = UsageStats.load()
 
             // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
             var clipID: String?
             if let stored, faceShare > 0.6, source == .speech {
-                clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
-                                        label: RulesCleanup.format(raw[0], style: .verbatim), silent: false,
-                                        language: language)?.id
+                let label = await self.label(raw[0], samples: samples, unseen: unseen, language: language)
+                if !lipsRead || LabelCheck.trusted(label) {
+                    clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
+                                            label: RulesCleanup.format(label, style: .verbatim), silent: false,
+                                            language: language, startsLate: label != raw[0])?.id
+                }
                 if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
@@ -567,11 +601,16 @@ final class DictationEngine: ObservableObject {
             record.language = language
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
-            if pasted {
-                show(.typed(text))
-                if style != .verbatim { corrections.watch(pasted: text, settings: settings) }
-            }
         }
+    }
+
+    /// The words the camera actually saw you say. When it started after the microphone, the opening
+    /// words aren't in the video, so what follows them is heard again on its own.
+    private func label(_ heard: String, samples: [Float], unseen: Double, language: String) async -> String {
+        guard unseen > 0.25 else { return heard }
+        let rest = Array(samples.dropFirst(Int(unseen * 16_000)))
+        guard let text = try? await speech.transcribe(rest, language: language) else { return "" }
+        return settings.removeFillers ? Fillers.remove(text) : text
     }
 
     /// Runs text through the same cleanup as a dictation, for the Try it boxes. Types nothing.
@@ -599,7 +638,7 @@ final class DictationEngine: ObservableObject {
         record.text = found.corrected
         last = record
         History.correct(date: record.date, to: found.corrected)
-        if let id = record.clipID { ClipStore.relabel(id, to: found.corrected) }
+        if let id = record.clipID { ClipStore.fix(found.from, to: found.to, in: id) }
     }
 
     func correctLast(to text: String) {
@@ -620,24 +659,40 @@ final class DictationEngine: ObservableObject {
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
         // Practice sentences are known in advance and often repeat your dictations, so they'd flatter it.
-        let pool = learning.unseen(readable).filter { $0.practice != true }
-        let clips = Array(pool.suffix(20))
-        guard clips.count >= (learning.adapterInstalled ? Learning.newClipsToCheck : 1) else { return }
+        // Silent readings are scored on their own.
+        let unseen = learning.unseen(readable)
+        var clips = Array(unseen.filter { $0.practice != true && !$0.silent }.suffix(20))
+        if clips.count < (learning.adapterInstalled ? Learning.newClipsToCheck : 1) { clips = [] }
+        var silent = Array(unseen.filter(\.silent).suffix(20))
+        if silent.count < SilentCheck.minimum { silent = [] }
+        guard !clips.isEmpty || !silent.isEmpty else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
         let total = ClipStore.count
-        Task.detached(priority: .utility) {
-            var scores: [Double] = []
-            for clip in clips {
-                guard let frames = ClipStore.frames(clip),
-                      let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
-                      let best = (try? reader.read(input))?.first?.text else { continue }
-                scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
+        let version = learning.adapterVersion
+        Task.detached(priority: .utility) { [clips, silent] in
+            /// The average score and how many clips it's from, or nil when none could be opened.
+            func score(_ clips: [LipClip]) -> (accuracy: Double, tested: Int)? {
+                var scores: [Double] = []
+                for clip in clips {
+                    guard let frames = ClipStore.frames(clip),
+                          let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount) else { continue }
+                    // A clip nothing could be read from counts as 0.
+                    let best = (try? reader.read(input))?.first?.text ?? ""
+                    scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
+                }
+                return scores.isEmpty ? nil : (scores.reduce(0, +) / Double(scores.count), scores.count)
             }
-            let accuracy = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
+            let spoken = score(clips), quiet = score(silent)
             await MainActor.run {
                 var state = Learning.load()
-                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter, tested: scores.count))
+                if let spoken {
+                    state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: spoken.accuracy, adapter: adapter, tested: spoken.tested))
+                }
+                // Skip it if another model was installed meanwhile: the score isn't that model's.
+                if let quiet, state.adapterInstalled == adapter, state.adapterVersion == version {
+                    state.silentCheck = SilentCheck(date: Date(), wordAccuracy: quiet.accuracy, tested: quiet.tested)
+                }
                 Learning.save(state)
                 self.learning = state
                 self.checkingLips = false
@@ -687,7 +742,12 @@ final class DictationEngine: ObservableObject {
     /// New dictations still needed before a tuned model can be checked. 0 means it can be checked now.
     var clipsUntilCheck: Int {
         guard learning.adapterInstalled else { return 0 }
-        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true }).count)
+        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true && !$0.silent }).count)
+    }
+
+    /// Silent readings still needed before Silent mode can be scored fairly. 0 means it can be now.
+    var silentReadingsUntilCheck: Int {
+        max(0, SilentCheck.minimum - learning.unseen(ClipStore.all().filter { $0.readable && $0.silent }).count)
     }
 
     func deleteLipData() {
@@ -737,9 +797,32 @@ final class DictationEngine: ObservableObject {
 
     func refreshStats() { stats = UsageStats.load() }
 
+    /// Paste last, from the menu bar: hand focus back to the app you came from, then paste there.
+    func pasteLast(into app: NSRunningApplication?) {
+        guard last != nil, !recording else { return }
+        app?.activate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.repaste() }
+    }
+
+    /// Copies any dictation, from the menu bar's Recent list.
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Puts a microphone first in the order (the menu bar's Microphone list).
+    func useMicrophone(_ uid: String) {
+        update { s in
+            var order = AudioDevices.order(priority: s.micPriority)
+            order.removeAll { $0 == uid }
+            s.micPriority = [uid] + order
+            s.micUID = nil
+        }
+    }
+
     private func repaste() {
         guard let text = last?.text, !recording else { return }
-        _ = pasteResult(Typer.type(text))
+        _ = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
     }
 
     /// Paste problems are explained in the pill; the text is always on the clipboard.
@@ -750,11 +833,11 @@ final class DictationEngine: ObservableObject {
             pasteBlocked = false
             return true
         case .needsAccessibility:
-            show(.problem(Typer.accessibilityMessage))
+            show(.problem(Typer.accessibilityMessage), action: .permission(.accessibility))
             return false
         case .blockedByMacOS:
             pasteBlocked = true
-            show(.problem(Typer.blockedMessage))
+            show(.problem(Typer.blockedMessage), action: .permission(.paste))
             return false
         }
     }
@@ -775,11 +858,42 @@ final class DictationEngine: ObservableObject {
         return false
     }
 
-    private func show(_ phase: Phase) {
+    private func show(_ phase: Phase, action: PillAction? = nil) {
+        resetWork?.cancel()
         self.phase = phase
-        let work = DispatchWorkItem { [weak self] in self?.phase = .idle }
+        if case .problem = phase { problemAction = action } else { problemAction = nil }
+        let work = DispatchWorkItem { [weak self] in self?.phase = .idle; self?.problemAction = nil }
         resetWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (phase == .idle ? 0 : 2.5), execute: work)
+        let wait: Double
+        switch phase {
+        case .idle: wait = 0
+        case .problem: wait = 5
+        default: wait = 2.5
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+    }
+
+    // MARK: Pill buttons
+
+    /// ✕ in the pill: stop listening and type nothing.
+    func pillCancel() { cancel() }
+
+    /// ✓ in the pill: stop listening and type what was heard.
+    func pillFinish() { if recording { finish() } }
+
+    /// The problem's button in the pill.
+    func pillAction() {
+        guard let action = problemAction else { return }
+        resetWork?.cancel()
+        phase = .idle
+        problemAction = nil
+        switch action {
+        case .permission(let p): Task { await p.request() }
+        case .openPage(let page):
+            NotificationCenter.default.post(name: .openMainWindow, object: nil)
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .openMainPage, object: page.rawValue) }
+        case .retryPaste: repaste()
+        }
     }
 
     private func receive(_ crop: MouthCrop?) {
@@ -787,6 +901,7 @@ final class DictationEngine: ObservableObject {
         framesSeen += 1
         faceVisible = crop != nil
         guard let crop else { return }
+        if clip.crops.isEmpty && settings.playSounds && settings.inputMode == .silent { Chime.start() }
         clip.add(crop)
         mouth = Self.image(crop)
     }
@@ -806,4 +921,19 @@ final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var taken = false
     func claim() -> Bool { lock.lock(); defer { lock.unlock() }; if taken { return false }; taken = true; return true }
+}
+
+/// The single button a pill problem can offer.
+enum PillAction: Equatable {
+    case permission(Permission)
+    case openPage(MainWindow.Page)
+    case retryPaste
+
+    var label: String {
+        switch self {
+        case .permission: return "Open Settings"
+        case .openPage(let page): return "Open \(page.title)"
+        case .retryPaste: return "Retry"
+        }
+    }
 }

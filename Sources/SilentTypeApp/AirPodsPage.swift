@@ -203,26 +203,21 @@ struct MotionProgress: View {
     let motion: Int
     let clips: Int
     let on: Bool
-    static let goal = 200
 
     var body: some View {
         Card {
             HStack(alignment: .center, spacing: 20) {
                 ZStack {
                     Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
-                    Circle()
-                        .trim(from: 0, to: min(1, Double(motion) / Double(Self.goal)))
-                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text("\(motion)").font(.system(size: 26, weight: .bold, design: .rounded))
-                        Text("of \(Self.goal)").font(.caption).foregroundStyle(.secondary)
+                        Text("saved").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .frame(width: 96, height: 96)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(headline).font(.headline)
-                    Text("At about \(Self.goal) dictations SilentType measures three silent readers: lips only, motion only, and lips plus motion. You can go silent with whichever reads you best. Motion alone may stay weaker than lips; the measured score decides.")
+                    Text("SilentType doesn't read motion yet. It saves motion with each dictation so that it can be tested later, by itself and together with your lips.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

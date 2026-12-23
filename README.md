@@ -9,7 +9,7 @@
   <img alt="MCP" src="https://img.shields.io/badge/AI%20agents-MCP%20%2B%20CLI-8B5CFF?style=flat-square">
 </p>
 
-**SilentType is dictation that learns to read your lips.** It starts as fast voice dictation: hold a key, talk, let go, and the text appears at your cursor in any app. Every time you dictate, it also learns how your lips move. After about 150–200 dictations it can read you without sound, and you switch the voice off.
+**SilentType is dictation that learns to read your lips.** It starts as fast voice dictation: hold a key, talk, let go, and the text appears at your cursor in any app. Every time you dictate, it also learns how your lips move. It measures how many of your words it reads right from your lips alone, so you can see when it's good enough to switch the voice off. Lip reading is still early: expect mistakes, and go by your own score.
 
 <p align="center">
   <img src="docs/assets/how-it-works.svg" alt="Hold the key, speak or mouth your words, the text is typed for you" width="100%">
@@ -18,8 +18,8 @@
 ## Features
 
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
-- **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
-- **Reading practice.** Read a short set of sentences aloud, made on your Mac from your own dictations and vocabulary, to give lip learning cleaner examples faster.
+- **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A ring shows the share of your words it reads right, measured on dictations it never learned from, and you decide when to go silent.
+- **Reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
 - **Tunes itself to you, on your Mac.** One button on the Lip learning page trains the lip model on your own dictations in a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
@@ -55,8 +55,8 @@ flowchart LR
 ```
 
 1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 64%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved. One in four dictations is always set aside for scoring.
-3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, and cleanup fixes look-alike words using your vocabulary and screen.
+2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |
 |---|---|---|

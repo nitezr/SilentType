@@ -429,8 +429,16 @@ public enum Cleanup {
         }
     }
 
-    /// Guards against a model answering the dictation instead of tidying it.
+    /// Guards against a model answering the dictation instead of tidying it, or, for lips, making
+    /// up a sentence the reader never saw.
     static func sane(_ text: String, for r: CleanupRequest) -> Bool {
+        if r.source == .lips {
+            let said = r.candidates.joined(separator: "\n").lowercased()
+            if let title = r.screen?.windowTitle?.lowercased(), title.count > 2, text.lowercased().contains(title), !said.contains(title) { return false }
+            // A saved prompt may ask for new wording, so only plain cleanup is held to the guesses.
+            let asked = r.extra?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return !asked.isEmpty || LipGuard.supports(text, guesses: r.candidates)
+        }
         guard r.source == .speech, let original = r.candidates.first, !original.isEmpty else { return true }
         let ratio = Double(text.count) / Double(max(original.count, 1))
         guard ratio > 0.4 && ratio < 1.6 else { return false }

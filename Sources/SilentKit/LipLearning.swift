@@ -14,12 +14,19 @@ public struct LipClip: Codable, Sendable, Identifiable {
     /// True when the clip comes from reading practice, so the label is the exact sentence shown.
     public var practice: Bool?
 
-    /// True when the lip model can learn from this clip (it reads English only for now).
-    public var readable: Bool { Languages.lipsRead(language ?? Languages.english) }
+    /// True when the label leaves out opening words, because the camera started after the microphone.
+    public var startsLate: Bool?
 
-    /// Set aside for scoring: the same quarter of real dictations every time, picked by id.
+    /// True when the lip model can learn from this clip: it's in a language the model reads (English
+    /// for now) and its label makes sense.
+    public var readable: Bool {
+        Languages.lipsRead(language ?? Languages.english) && (practice == true || LabelCheck.trusted(label))
+    }
+
+    /// Set aside for scoring: the same quarter of real dictations and silent readings every time,
+    /// picked by id. Sentences read aloud in practice are only for learning.
     public var heldOut: Bool {
-        guard practice != true else { return false }
+        guard practice != true || silent else { return false }
         return id.utf8.reduce(UInt64(0xcbf2_9ce4_8422_2325)) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 } >> 32 % 4 == 0
     }
 
@@ -45,6 +52,22 @@ public struct LipReadiness: Codable, Sendable, Equatable {
     }
 }
 
+/// How well the lip model reads you when you make no sound, measured on silent practice.
+public struct SilentCheck: Codable, Sendable, Equatable {
+    /// Fewer readings than this say too little to show a score.
+    public static let minimum = 5
+
+    public var date: Date
+    public var wordAccuracy: Double
+    public var tested: Int
+
+    public init(date: Date, wordAccuracy: Double, tested: Int) {
+        self.date = date
+        self.wordAccuracy = wordAccuracy
+        self.tested = tested
+    }
+}
+
 public struct LearningState: Codable, Sendable, Equatable {
     public var history: [LipReadiness] = []
     public var lastTrainedClipCount = 0
@@ -55,9 +78,13 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var adapterVersion: String?
     /// How the last tuning went, whether or not its model was kept.
     public var lastTuning: TuningResult?
+    /// The installed model's score on silent readings. nil until there are enough of them.
+    public var silentCheck: SilentCheck?
 
     public init() {}
     public var latest: LipReadiness? { history.last }
+    /// The best measure of how silent mode would do: the score on silent readings, or on spoken ones until there is one.
+    public var silentAccuracy: Double? { silentCheck?.wordAccuracy ?? latest?.wordAccuracy }
 
     /// The clips a fair check may use: ones the installed tuned model never learned from.
     /// `clips` must be oldest first and readable by the lip model.
@@ -74,6 +101,11 @@ public struct LearningState: Codable, Sendable, Equatable {
         adapterVersion = installed ? training?.version : nil
         trainedThrough = installed ? training?.trainedThrough : nil
         lastTrainedClipCount = installed ? (training?.clips ?? 0) : 0
+        // The old score belongs to the old model.
+        silentCheck = nil
+        if installed, let after = training?.silentAfter, let tested = training?.silentTest {
+            silentCheck = SilentCheck(date: Date(), wordAccuracy: after, tested: tested)
+        }
         if installed, let training {
             history.append(LipReadiness(date: Date(), clips: training.clips, wordAccuracy: training.after,
                                         adapter: true, tested: training.test))
@@ -93,10 +125,28 @@ public struct TuningResult: Codable, Sendable, Equatable {
     /// The model in use before, on the sentences it hadn't learned from, next to the new one on those same sentences.
     public var previous: Double?
     public var tunedOnSame: Double?
+    /// The same comparison on silent readings. nil when there were too few.
+    public var silent: SilentScores?
     /// False when the new model wasn't better, so the one in use was kept.
     public var kept: Bool
 
-    public init(date: Date, learnedFrom: Int, sentences: Int, general: Double, tuned: Double, previous: Double? = nil, tunedOnSame: Double? = nil) {
+    public struct SilentScores: Codable, Sendable, Equatable {
+        public var sentences: Int
+        public var general: Double
+        public var tuned: Double
+        /// The model in use before.
+        public var previous: Double?
+
+        public init(sentences: Int, general: Double, tuned: Double, previous: Double? = nil) {
+            self.sentences = sentences
+            self.general = general
+            self.tuned = tuned
+            self.previous = previous
+        }
+    }
+
+    public init(date: Date, learnedFrom: Int, sentences: Int, general: Double, tuned: Double, previous: Double? = nil,
+                tunedOnSame: Double? = nil, silent: SilentScores? = nil) {
         self.date = date
         self.learnedFrom = learnedFrom
         self.sentences = sentences
@@ -106,7 +156,10 @@ public struct TuningResult: Codable, Sendable, Equatable {
         self.tunedOnSame = tunedOnSame
         // A tie with the general model isn't worth switching for; a tie with the last tuned one is,
         // because the new one has seen more of you.
+        // It must not read you worse in silence either, since that's what it's for.
+        self.silent = silent
         kept = tuned > general && (tunedOnSame ?? 1) >= (previous ?? 0)
+            && silent.map { $0.tuned >= max($0.general, $0.previous ?? 0) } ?? true
     }
 }
 
@@ -117,14 +170,19 @@ public struct TuningPlan: Sendable {
 
     public var train: [LipClip]
     public var test: [LipClip]
+    /// Silent readings set aside, scored separately from the spoken ones.
+    public var silentTest: [LipClip]
     public var ready: Bool { train.count >= Self.minimumTraining && test.count >= Self.minimumTest }
 
     /// `clips` oldest first. One in four real dictations is set aside for good, so no model tuned in
-    /// the app ever learns from it. Practice sentences are only for learning.
+    /// the app ever learns from it, and so is one in four silent readings. Sentences read aloud in
+    /// practice are only for learning.
     public init(clips: [LipClip]) {
-        let usable = clips.filter { $0.readable && !$0.silent && $0.frameCount <= 512 }
-        test = usable.filter { $0.heldOut }
-        let asked = Set(test.map { Learning.words($0.label) })
+        let usable = clips.filter { $0.readable && $0.frameCount <= 512 }
+        let aside = usable.filter(\.heldOut)
+        test = aside.filter { !$0.silent }
+        silentTest = aside.filter(\.silent)
+        let asked = Set(aside.map { Learning.words($0.label) })
         train = usable.filter { !$0.heldOut && !asked.contains(Learning.words($0.label)) }
     }
 }
@@ -140,10 +198,16 @@ public struct PersonalTraining: Codable, Sendable, Equatable {
     public var total: Int?
     public var trainedThrough: Date?
     public var version: String?
+    /// The new model's score on silent readings, and how many. nil when there were too few.
+    public var silentAfter: Double?
+    public var silentTest: Int?
 
     public var clips: Int { total ?? train + test }
 
-    public init(before: Double, after: Double, train: Int, test: Int, total: Int? = nil, trainedThrough: Date? = nil, version: String? = nil) {
+    public init(before: Double, after: Double, train: Int, test: Int, total: Int? = nil, trainedThrough: Date? = nil, version: String? = nil,
+                silentAfter: Double? = nil, silentTest: Int? = nil) {
+        self.silentAfter = silentAfter
+        self.silentTest = silentTest
         self.before = before
         self.after = after
         self.train = train
@@ -166,11 +230,17 @@ public enum ClipStore {
     public static let frameRange = 12...(25 * 20)
 
     @discardableResult
-    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false) -> LipClip? {
+    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false, startsLate: Bool = false) -> LipClip? {
         let side = LipClip.side
         guard frameRange.contains(frameCount), frames.count == frameCount * side * side,
               !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language, practice: practice ? true : nil)
+        var clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language, practice: practice ? true : nil)
+        if startsLate { clip.startsLate = true }
+        if silent && practice {
+            // Sessions are short, so set aside exactly every fourth reading rather than leave it to chance.
+            let aside = all().filter { $0.silent && $0.practice == true }.count % 4 == 3
+            while clip.heldOut != aside { clip.id = UUID().uuidString }
+        }
         do {
             try FileManager.default.createDirectory(at: Store.clipsFolder, withIntermediateDirectories: true)
             try Data(frames).write(to: framesURL(clip.id), options: .atomic)
@@ -186,8 +256,18 @@ public enum ClipStore {
     }
 
     public static func relabel(_ id: String, to label: String) {
-        guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
+        // The full sentence has words this clip's video doesn't show.
+        guard var clip = Store.load(LipClip.self, from: labelURL(id)), clip.startsLate != true else { return }
         clip.label = label
+        try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
+    }
+
+    /// Fixes one word in the label and leaves the rest as it was said.
+    public static func fix(_ from: String, to: String, in id: String) {
+        guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
+        clip.label = clip.label.replacingOccurrences(of: "\\b\(NSRegularExpression.escapedPattern(for: from))\\b",
+                                                     with: NSRegularExpression.escapedTemplate(for: to),
+                                                     options: [.regularExpression, .caseInsensitive])
         try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
     }
 
@@ -241,8 +321,6 @@ public enum ClipStore {
 }
 
 public enum Learning {
-    /// Rough number of dictations most people need before silent mode is usable.
-    public static let typicalClipsNeeded = 150
     /// A tuned model needs this many new dictations before it can be checked fairly.
     public static let newClipsToCheck = 5
 

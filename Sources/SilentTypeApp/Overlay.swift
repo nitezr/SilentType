@@ -20,11 +20,18 @@ final class Overlay {
         panel.hasShadow = false
         panel.level = .statusBar
         panel.ignoresMouseEvents = true
+        panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        panel.contentView = NSHostingView(rootView: OverlayView(engine: engine))
+        panel.contentView = ClickThroughHostingView(rootView: OverlayView(engine: engine))
 
         watcher = engine.$phase.receive(on: RunLoop.main).sink { [weak self] phase in
             guard let self else { return }
+            // Clicks reach the pill only while it has buttons (listening, or a problem). The
+            // panel is clear around the pill, and macOS passes clicks on clear pixels through.
+            switch phase {
+            case .listening, .problem: self.panel.ignoresMouseEvents = false
+            default: self.panel.ignoresMouseEvents = true
+            }
             if phase == .idle || (!engine.settings.showPreview && phase != .listening) {
                 self.panel.orderOut(nil)
             } else {
@@ -44,12 +51,20 @@ final class Overlay {
     }
 }
 
+/// Takes the first click, so a pill button works without first making the panel key, and the
+/// app you're typing in keeps focus.
+final class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 struct OverlayView: View {
     @ObservedObject var engine: DictationEngine
 
     var body: some View {
         let top = engine.settings.pillPosition == .top
-        PillView(style: engine.settings.pillStyle, state: state)
+        PillView(style: engine.settings.pillStyle, state: state,
+                 actions: PillActions(cancel: engine.pillCancel, finish: engine.pillFinish,
+                                      problem: engine.problemAction.map { a in (a.label, engine.pillAction) }))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: top ? .top : .bottom)
             .padding(top ? .top : .bottom, top ? 8 : 6)
             .animation(.easeOut(duration: 0.15), value: engine.phase)
@@ -60,8 +75,8 @@ struct OverlayView: View {
         var label: String?
         switch engine.phase {
         case .listening:
-            if silent { label = "Mouth your words…" }
-            else if !engine.draft.isEmpty { label = engine.draft }
+            if !engine.draft.isEmpty { label = engine.draft }
+            else if silent { label = "Mouth your words…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if engine.handsFree { label = "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" }
         case .typed(let text): label = engine.cleanupNote ?? text
@@ -92,18 +107,71 @@ struct PillState {
     var busy: Bool { phase == .transcribing || phase == .polishing }
 }
 
+/// What the pill's buttons do. Previews in Settings pass none, so they draw no buttons.
+struct PillActions {
+    var cancel: () -> Void
+    var finish: () -> Void
+    var problem: (label: String, run: () -> Void)?
+}
+
 struct PillView: View {
     let style: PillStyle
     let state: PillState
+    var actions: PillActions?
+    @State private var hovering = false
 
     var body: some View {
-        switch style {
-        case .camera: cameraPill(words: true)
-        case .cameraOnly: cameraPill(words: false)
-        case .classic: classic
-        case .compact: compact
-        case .dot: dot
+        Group {
+            if case .problem(let why) = state.phase, actions != nil || style != .dot {
+                problemCard(why)
+            } else {
+                switch style {
+                case .camera: cameraPill(words: true)
+                case .cameraOnly: cameraPill(words: false)
+                case .classic: classic
+                case .compact: compact
+                case .dot: dot
+                }
+            }
         }
+        .onHover { hovering = $0 }
+    }
+
+    // MARK: Buttons
+
+    /// ✕ and ✓ while listening. On the small styles they show only while the mouse is over the pill.
+    @ViewBuilder private func controls(always: Bool) -> some View {
+        if let actions, state.listening, always || hovering {
+            HStack(spacing: 4) {
+                PillButton(symbol: "xmark", help: "Cancel (Esc)", tint: .white.opacity(0.75), run: actions.cancel)
+                PillButton(symbol: "checkmark", help: "Finish and type", tint: Theme.green, run: actions.finish)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// A problem: up to two lines, and one button when there's something to fix.
+    private func problemCard(_ why: String) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.amber)
+            Text(why)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300, alignment: .leading)
+            if let problem = actions?.problem {
+                Button(problem.label, action: problem.run)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.black.opacity(0.85))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(.white.opacity(0.9)))
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .modifier(PillChrome(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
     }
 
     // MARK: Classic
@@ -120,8 +188,9 @@ struct PillView: View {
                     .frame(maxWidth: 300, alignment: .leading)
             }
             if state.listening && state.watchingLips { faceDot }
+            controls(always: true)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14).padding(.trailing, actions != nil && state.listening ? 6 : 14)
         .frame(height: 36)
         .modifier(PillChrome(shape: Capsule()))
     }
@@ -136,6 +205,7 @@ struct PillView: View {
             HStack(spacing: 7) {
                 symbol(meterWidth: 2.5).scaleEffect(0.8)
                 if state.listening && state.watchingLips { faceDot }
+                controls(always: false).scaleEffect(0.85)
             }
             .padding(.horizontal, 10)
             .frame(height: 26)
@@ -156,12 +226,17 @@ struct PillView: View {
             }
         }()
         let pulse = state.listening ? 1 + CGFloat(state.level) * 0.9 : 1
-        return ZStack {
-            Circle().fill(colour.opacity(0.28)).frame(width: 22 * pulse, height: 22 * pulse)
-            Circle().fill(colour).frame(width: 12, height: 12)
-                .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5))
+        return HStack(spacing: 2) {
+            ZStack {
+                Circle().fill(colour.opacity(0.28)).frame(width: 22 * pulse, height: 22 * pulse)
+                Circle().fill(colour).frame(width: 12, height: 12)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5))
+            }
+            .frame(width: 44, height: 44)
+            if actions != nil && state.listening && hovering {
+                controls(always: false).padding(5).background(Capsule().fill(.black.opacity(0.82)))
+            }
         }
-        .frame(width: 44, height: 44)
         .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         .animation(.easeOut(duration: 0.08), value: state.level)
     }
@@ -186,9 +261,10 @@ struct PillView: View {
                     .truncationMode(state.listening ? .head : .tail)
                     .frame(maxWidth: 300, alignment: .leading)
             }
+            controls(always: words)
         }
         .padding(.leading, state.listening ? 5 : 14)
-        .padding(.trailing, 14)
+        .padding(.trailing, actions != nil && state.listening && (words || hovering) ? 6 : 14)
         .frame(height: 40)
         .modifier(PillChrome(shape: Capsule()))
     }
@@ -261,5 +337,27 @@ struct Waveform: View {
         }
         .frame(height: 22)
         .animation(.easeOut(duration: 0.08), value: level)
+    }
+}
+
+/// A small round button in the pill.
+private struct PillButton: View {
+    let symbol: String
+    let help: String
+    let tint: Color
+    let run: () -> Void
+    @State private var over = false
+
+    var body: some View {
+        Button(action: run) {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(.white.opacity(over ? 0.22 : 0.1)))
+        }
+        .buttonStyle(.plain)
+        .onHover { over = $0 }
+        .help(help)
     }
 }

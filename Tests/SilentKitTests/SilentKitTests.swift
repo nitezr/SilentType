@@ -326,13 +326,9 @@ final class LanguageTests: XCTestCase {
 }
 
 final class PracticeTests: XCTestCase {
-    func testLongDictationsBecomeReadableSentences() {
-        let long = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file?"
-        let parts = PracticeBuilder.sentences(long)
-        XCTAssertGreaterThanOrEqual(parts.count, 3)
-        for p in parts { XCTAssertTrue((4...16).contains(p.split(separator: " ").count), p) }
-        XCTAssertEqual(parts.last, "Can you send me the file?")
-        XCTAssertEqual(PracticeBuilder.key(parts.joined(separator: " ")), PracticeBuilder.key(long))
+    func testOnlyWholeSentencesAreTakenFromDictations() {
+        let said = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file? And then we can look at it. Maybe we could try the"
+        XCTAssertEqual(PracticeBuilder.sentences(said), ["Can you send me the file?"])
     }
 
     func testLeavesOutWhatTheLipModelCantLearn() {
@@ -342,20 +338,58 @@ final class PracticeTests: XCTestCase {
         }
     }
 
-    func testVocabularyIsCoveredAndLeastPractisedComesFirst() {
-        let terms = ["Priya", "Lipflow", "GitHub", "Parakeet", "v2.0", "Ollama"]
-        let first = PracticeBuilder.lines(count: 6, dictations: [], terms: terms)
-        XCTAssertEqual(first.count, 6)
-        let words = first.filter { $0.source == .vocabulary }.map(\.text)
-        XCTAssertEqual(words.count, 2)
-        for t in ["Priya", "Lipflow", "GitHub", "Parakeet"] { XCTAssertTrue(words.joined().contains(t), t) }
-        let next = PracticeBuilder.lines(count: 6, dictations: [], terms: terms, practised: first.map(\.text))
-        XCTAssertTrue(next.first { $0.source == .vocabulary }!.text.contains("Ollama"))
-        XCTAssertTrue(Set(next.map(\.text)).isDisjoint(with: first.map(\.text)))
+    func testVocabularyIsOnlyReadInYourOwnSentences() {
+        let said = ["Please ask Priya about the new office.", "The Parakeet model is much faster today.", "We can talk about this tomorrow morning."]
+        let terms = ["Priya", "Parakeet", "Palghar", "v2.0"]
+        let first = PracticeBuilder.lines(count: 2, dictations: said, terms: terms)
+        XCTAssertEqual(first.filter { $0.source == .dictation }.map(\.text), [said[0]])
+        let next = PracticeBuilder.lines(count: 2, dictations: said, terms: terms, practised: [said[0]])
+        XCTAssertEqual(next.filter { $0.source == .dictation }.map(\.text), [said[1]])
+        let all = PracticeBuilder.lines(count: 60, dictations: said, terms: terms)
+        XCTAssertFalse(all.contains { $0.text.contains("Palghar") }, "no made-up sentence around a word")
+    }
+
+    func testWrittenPassagesComeFirstAndInOrder() {
+        let written = ["I'm heading to Jaipur this weekend.", "Can you look after the dog?"].map { PracticeLine(text: $0, source: .written) }
+        let lines = PracticeBuilder.lines(count: 20, written: written, dictations: ["Please ask Priya about the new office."], terms: [])
+        XCTAssertEqual(Array(lines.prefix(2)), written)
+        XCTAssertEqual(lines.count, 20)
+        XCTAssertTrue(lines.dropFirst(2).allSatisfy { $0.source == .everyday })
+    }
+
+    func testWriterReadsAnswersAndSkipsBadOnes() async {
+        let good = "I\u{2019}m heading to Jaipur on Friday.  \nCan you look after the dog\nHe\u{2019}s easy to walk in the morning.\nBut he barks at every single cyclist."
+        XCTAssertEqual(PracticeWriter.sentences(in: good), ["I'm heading to Jaipur on Friday.", "Can you look after the dog.",
+                                                            "He's easy to walk in the morning.", "But he barks at every single cyclist."])
+        let once = await PracticeWriter { _, _ in good }.lines(count: 20, dictations: [], terms: [])
+        XCTAssertEqual(once.count, 4, "the same passage isn't used twice")
+        let none = await PracticeWriter { _, _ in "Sorry, I can't help." }.lines(count: 20, dictations: [], terms: [])
+        XCTAssertEqual(none, [])
+    }
+
+    func testWriterUsesWordsWhereYouSaidThem() {
+        let said = ["I'm going to Jaipur with my parents next weekend, so please move the review.",
+                    "The kitchen light is broken again and nobody has called the electrician yet."]
+        let subjects = PracticeWriter.subjects(dictations: said, terms: ["Palghar", "Jaipur"], practised: [])
+        XCTAssertEqual(subjects[0], .init(about: said[0], dictated: true, words: ["Jaipur"]))
+        XCTAssertFalse(subjects[1].dictated, "everyday topics take turns with dictations")
+        XCTAssertEqual(subjects[2], .init(about: said[1], dictated: true))
+        XCTAssertGreaterThan(PracticeWriter.subjects(dictations: [], terms: [], practised: []).count, 15, "enough for a set of 60 on day one")
+    }
+
+    func testOnlyWordsTheModelKnowsAreOffered() {
+        let terms = ["Ankita", "Jaipur", "Todoist", "Faym"]
+        let known = PracticeWriter.known(in: "ankita = person\nJaipur = place\nTodoist = app\nFaym = unsure\nMaria = person", terms: terms)
+        XCTAssertEqual(known, .init(people: ["Ankita"], places: ["Jaipur"], apps: ["Todoist"]))
+        XCTAssertEqual(PracticeWriter.unsaid(terms + ["vasooli", "Shah", "Priya Shah"], dictations: ["Please ask Ankita."], practised: [], owner: "Priya"), ["Jaipur", "Todoist", "Faym"])
+        let requests = PracticeWriter.subjects(dictations: [], terms: terms, practised: [], known: known).map(\.request)
+        XCTAssertTrue(requests[0].contains("Ankita") && requests[0].contains("Jaipur"))
+        XCTAssertTrue(requests[1].contains("Todoist"))
+        XCTAssertFalse(requests.contains { $0.contains("Faym") })
     }
 
     func testFillsTheSetAndNeverRepeatsWithinIt() {
-        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today"]
+        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today."]
         let practised = PracticeBuilder.everyday + ["Please review the pull request before lunch today."]
         let lines = PracticeBuilder.lines(count: 20, dictations: said, terms: [], practised: practised)
         XCTAssertEqual(lines.count, 20)
@@ -399,5 +433,115 @@ final class PracticeTests: XCTestCase {
         XCTAssertFalse(kept(0.3, 0.3))
         XCTAssertFalse(kept(0.3, 0.4, 0.45, 0.4))
         XCTAssertTrue(kept(0.3, 0.4, 0.4, 0.4))
+    }
+}
+
+final class SilentReadingTests: XCTestCase {
+    private func clip(_ i: Int, silent: Bool, practice: Bool, label: String? = nil) -> LipClip {
+        LipClip(id: UUID().uuidString, date: Date(timeIntervalSince1970: Double(i)), frameCount: 50, label: label ?? "sentence \(i)",
+                silent: silent, practice: practice ? true : nil)
+    }
+
+    func testSilentReadingsAreLearnedFromAndScoredApart() {
+        let clips = (0..<100).map { clip($0, silent: false, practice: false) }
+            + (100..<200).map { clip($0, silent: true, practice: true) }
+            + (200..<300).map { clip($0, silent: false, practice: true) }
+        let plan = TuningPlan(clips: clips)
+        XCTAssertTrue(plan.test.allSatisfy { !$0.silent && $0.practice != true })
+        XCTAssertTrue((8...45).contains(plan.silentTest.count), "about a quarter is set aside")
+        XCTAssertTrue(plan.silentTest.allSatisfy(\.silent))
+        XCTAssertTrue(plan.train.contains(where: \.silent))
+        XCTAssertTrue(Set(plan.train.map(\.id)).isDisjoint(with: (plan.test + plan.silentTest).map(\.id)))
+    }
+
+    func testASentenceSetAsideInSilenceIsNotLearnedAloud() throws {
+        var aside = clip(1, silent: true, practice: true, label: "Call me back.")
+        while !aside.heldOut { aside.id = UUID().uuidString }
+        let plan = TuningPlan(clips: [aside, clip(2, silent: false, practice: true, label: "call me back")])
+        XCTAssertEqual(plan.silentTest.count, 1)
+        XCTAssertTrue(plan.train.isEmpty)
+    }
+
+    func testAModelThatReadsSilenceWorseIsNotKept() {
+        func kept(_ general: Double, _ tuned: Double, _ previous: Double? = nil) -> Bool {
+            TuningResult(date: Date(), learnedFrom: 60, sentences: 20, general: 0.3, tuned: 0.4,
+                         silent: .init(sentences: 6, general: general, tuned: tuned, previous: previous)).kept
+        }
+        XCTAssertTrue(kept(0.2, 0.3))
+        XCTAssertTrue(kept(0.2, 0.2))
+        XCTAssertFalse(kept(0.2, 0.1))
+        XCTAssertFalse(kept(0.2, 0.3, 0.35))
+    }
+
+    func testANewModelReplacesTheSilentScore() {
+        var state = LearningState()
+        state.silentCheck = SilentCheck(date: Date(), wordAccuracy: 0.2, tested: 6)
+        _ = state.note(PersonalTraining(before: 0.3, after: 0.4, train: 60, test: 20, version: "a", silentAfter: 0.35, silentTest: 8), installed: true)
+        XCTAssertEqual(state.silentCheck?.wordAccuracy, 0.35)
+        XCTAssertEqual(state.silentCheck?.tested, 8)
+        _ = state.note(PersonalTraining(before: 0.3, after: 0.4, train: 60, test: 20, version: "b"), installed: true)
+        XCTAssertNil(state.silentCheck)
+    }
+}
+
+final class LipGuardTests: XCTestCase {
+    func testKeepsRepairsThatLookTheSameOnTheLips() {
+        XCTAssertTrue(LipGuard.supports("Send me the deck before the meeting.",
+                                        guesses: ["tend me the neck before the beeting", "send me the deck before the meeting"]))
+        XCTAssertTrue(LipGuard.supports("Push the changes to GitHub.", guesses: ["bush the chances to get hub", "push the changes to get up"]))
+        XCTAssertTrue(LipGuard.supports("Can we meet at 4 tomorrow?", guesses: ["can we beat at four tomorrow"]))
+        XCTAssertTrue(LipGuard.supports("Deploy it on Kubernetes.", guesses: ["deploy it on cooper netties"]))
+        XCTAssertTrue(LipGuard.supports("OK.", guesses: ["okay"]))
+    }
+
+    func testRefusesSentencesNobodyMouthed() {
+        let guesses = ["bush the chances to get hub", "push the changes to get up"]
+        XCTAssertFalse(LipGuard.supports("I'm sorry, but I can't help with that request.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("The quarterly report shows strong revenue growth.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("Push the changes to GitHub, then open a pull request and ask the team for a review.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("Yes.", guesses: ["can you send the invoice to the client before friday"]))
+    }
+
+    func testASavedPromptMayRewordSilentText() {
+        var request = CleanupRequest(source: .lips, candidates: ["can you send the invoice to the client before friday"], words: [])
+        XCTAssertFalse(Cleanup.sane("Kindly share billing details soon, thanks everyone.", for: request))
+        request.extra = "Make it formal"
+        XCTAssertTrue(Cleanup.sane("Kindly share billing details soon, thanks everyone.", for: request))
+        request.extra = nil
+        request.screen = ScreenSnapshot(windowTitle: "Budget 2027")
+        XCTAssertFalse(Cleanup.sane("Can you send the invoice to the client before Friday? Budget 2027", for: request))
+    }
+}
+
+final class LabelCheckTests: XCTestCase {
+    func testKeepsEnglish() {
+        for label in ["This is not an issue.", "To test it, open models, then AI processing.", "Send the BAAT numbers to Priya tomorrow",
+                      "Girl, they you'll see.", "Hello", "Yes please", "can we check if most of the Google Play replies are late"] {
+            XCTAssertTrue(LabelCheck.trusted(label), label)
+        }
+    }
+
+    #if canImport(NaturalLanguage)
+    func testLeavesOutOtherLanguages() {
+        for label in ["Men og vejta på trolligheter om det hele.", "Jest nowy samochód na ulicy.", "Vielen Dank für Ihre Aufmerksamkeit"] {
+            XCTAssertFalse(LabelCheck.trusted(label), label)
+        }
+    }
+    #endif
+
+    func testLeavesOutLabelsWithNoWords() {
+        XCTAssertFalse(LabelCheck.trusted(" … "))
+    }
+
+    func testFixingOneWordKeepsTheRest() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        setenv("SILENTTYPE_HOME", home.path, 1)
+        defer { unsetenv("SILENTTYPE_HOME"); try? FileManager.default.removeItem(at: home) }
+        let frames = [UInt8](repeating: 0, count: 12 * 96 * 96)
+        let clip = try XCTUnwrap(ClipStore.save(frames: frames, frameCount: 12, label: "um send pria the deck", silent: false, startsLate: true))
+        ClipStore.fix("Pria", to: "Priya", in: clip.id)
+        XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
+        ClipStore.relabel(clip.id, to: "Please send Priya the deck.")
+        XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
     }
 }

@@ -10,12 +10,9 @@ public struct BeamSearch: Sendable {
         public var ctcWeight: Float = 0.1
         /// Added per token, to stop the search preferring very short sentences.
         public var lengthBonus: Float = 0.0
-        public var maxTokens = 60
+        /// The exported decoder takes 96 pieces, including the start symbol.
+        public var maxTokens = 95
         public var results = 5
-        /// How you usually write. Lets your own words win when the lips fit several.
-        public var habits: WritingHabits?
-        /// Share of each next-word guess that comes from `habits` (0...1).
-        public var habitWeight: Float = 0.15
         public init() {}
     }
 
@@ -53,10 +50,10 @@ public struct BeamSearch: Sendable {
         let limit = min(options.maxTokens, encoded.frames)
 
         for step in 0..<limit {
+            try Task.checkCancellation()
             let rows = try network.nextToken(after: live.map(\.ids), memory: encoded)
             var next: [Hypothesis] = []
-            for (h, plain) in zip(live, rows) {
-                let row = options.habits?.mix(into: plain, after: h.ids.dropFirst(), weight: options.habitWeight) ?? plain
+            for (h, row) in zip(live, rows) {
                 for token in Self.topIndices(row, count: options.candidatesPerBeam, skipping: tokens.blank) {
                     let ctc = scorer.extend(h.ctc, with: token)
                     let attention = h.attention + row[token]

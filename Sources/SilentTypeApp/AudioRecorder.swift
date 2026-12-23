@@ -1,4 +1,5 @@
 import AVFoundation
+import QuartzCore
 
 /// Records one microphone as 16 kHz mono floats, which is what the speech model wants.
 /// Audio stays in memory only; it is never written to disk.
@@ -12,13 +13,15 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
     private var samples: [Float] = []
     private var session: AVCaptureSession?
     private let queue = DispatchQueue(label: "silenttype.audio", qos: .userInteractive)
+    /// When the first sound arrived, on the Mac's own clock, to line the sound up with the camera.
+    private(set) var firstSound: Double?
     /// 0–1, for the level meter.
     private(set) var level: Float = 0
     /// Name of the mic in use, for Settings.
     private(set) var deviceName: String?
 
     func start(priority: [String]) throws {
-        lock.lock(); samples.removeAll(keepingCapacity: true); level = 0; lock.unlock()
+        lock.lock(); samples.removeAll(keepingCapacity: true); level = 0; firstSound = nil; lock.unlock()
         guard let mic = AudioDevices.pick(priority: priority),
               let device = AVCaptureDevice(uniqueID: mic.uid) ?? AVCaptureDevice.default(for: .audio) else {
             throw RecorderError.noMicrophone
@@ -56,7 +59,9 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
         let count = length / MemoryLayout<Float>.size
         let chunk = pointer.withMemoryRebound(to: Float.self, capacity: count) { Array(UnsafeBufferPointer(start: $0, count: count)) }
         let rms = sqrt(chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1)))
+        let now = CACurrentMediaTime()
         lock.lock()
+        if firstSound == nil { firstSound = now - Double(count) / 16_000 }
         samples.append(contentsOf: chunk)
         level = min(1, rms * 12)
         lock.unlock()

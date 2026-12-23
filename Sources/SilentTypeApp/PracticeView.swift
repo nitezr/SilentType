@@ -3,9 +3,9 @@ import LipReader
 import SilentKit
 import SwiftUI
 
-/// Reading practice: shows one sentence at a time, records your mouth while you read it aloud, and
-/// saves the clip labelled with the exact sentence. The mic is only used to check that you read
-/// what was shown; audio is never kept.
+/// Reading practice: shows one sentence at a time, records your mouth while you read it, and saves
+/// the clip labelled with the exact sentence. Read aloud, the mic is only used to check that you
+/// read what was shown; audio is never kept. Read silently, the mic stays off.
 @MainActor
 final class PracticeSession: ObservableObject, Identifiable {
     enum Phase: Equatable {
@@ -15,7 +15,7 @@ final class PracticeSession: ObservableObject, Identifiable {
     }
 
     enum Problem: Equatable {
-        case noMouth, tooLong, tooShort, silent, different, notSaved
+        case noMouth, tooLong, tooShort, silent, still, different, notSaved
         case device(String)
 
         var message: String {
@@ -24,6 +24,7 @@ final class PracticeSession: ObservableObject, Identifiable {
             case .tooLong: return "That took over 20 seconds. Press Space just before you start and right after you finish."
             case .tooShort: return "That was too quick. Press Space, read the sentence, then press Space again."
             case .silent: return "I didn't hear you. Read the sentence aloud."
+            case .still: return "I didn't see your lips move. Shape every word as if you were speaking, without making a sound."
             case .different: return "That sounded different from the sentence. Read it again, or keep it if you read it right."
             case .notSaved: return "That reading couldn't be saved. Check that your Mac has free space, then read it again."
             case .device(let why): return why
@@ -38,6 +39,8 @@ final class PracticeSession: ObservableObject, Identifiable {
     @Published private(set) var mouth: CGImage?
     @Published private(set) var faceVisible = false
 
+    /// True when you mouth the sentences without a sound.
+    private(set) var silently: Bool
     let lines: [PracticeLine]
     private let engine: DictationEngine
     private let camera = Camera()
@@ -58,7 +61,8 @@ final class PracticeSession: ObservableObject, Identifiable {
         var motion: [HeadMotion.Sample]
     }
 
-    init(engine: DictationEngine, lines: [PracticeLine], showing phase: Phase = .ready, mouth: CGImage? = nil) {
+    init(engine: DictationEngine, lines: [PracticeLine], showing phase: Phase = .ready, mouth: CGImage? = nil, silently: Bool = false) {
+        self.silently = silently
         self.engine = engine
         self.lines = lines
         self.phase = phase
@@ -67,17 +71,37 @@ final class PracticeSession: ObservableObject, Identifiable {
         language = engine.settings.languages.first(where: Languages.lipsRead) ?? Languages.english
     }
 
-    /// Sentences made from your dictations, saved clips and vocabulary.
-    static func make(engine: DictationEngine, count: Int) -> PracticeSession {
-        let clips = ClipStore.all()
-        let english = { (language: String?) in Languages.lipsRead(language ?? Languages.english) }
-        let history = History.recent(limit: 1000)
-        // History has the tidied wording. A clip's own label is only needed once its dictation has expired.
-        let inHistory = Set(history.compactMap(\.clipID))
-        let dictations = history.filter { english($0.language) }.map(\.text)
-            + clips.filter { $0.practice != true && $0.readable && !inHistory.contains($0.id) }.map(\.label)
-        let lines = PracticeBuilder.lines(count: count, dictations: dictations, terms: Vocabulary.load().allTerms,
-                                          practised: clips.filter { $0.practice == true }.map(\.label))
+    /// What practice is made from: your dictations, vocabulary and what you've already read.
+    private struct Material {
+        var dictations: [String]
+        var terms: [String]
+        var practised: [String]
+
+        init() {
+            let clips = ClipStore.all()
+            let english = { (language: String?) in Languages.lipsRead(language ?? Languages.english) }
+            let history = History.recent(limit: 1000)
+            // History has the tidied wording. A clip's own label is only needed once its dictation has expired.
+            let inHistory = Set(history.compactMap(\.clipID))
+            dictations = history.filter { english($0.language) }.map(\.text)
+                + clips.filter { $0.practice != true && $0.readable && !inHistory.contains($0.id) }.map(\.label)
+            terms = Vocabulary.load().allTerms
+            practised = clips.filter { $0.practice == true }.map(\.label)
+        }
+    }
+
+    /// New passages written on this Mac, as far as a model here can write them.
+    static func write(engine: DictationEngine, count: Int, progress: @escaping @MainActor (Int) -> Void) async -> [PracticeLine] {
+        guard let writer = await PracticeWriter.available(settings: engine.settings) else { return [] }
+        let m = Material()
+        return await writer.lines(count: count, dictations: m.dictations, terms: m.terms, practised: m.practised,
+                                  progress: { await progress($0) })
+    }
+
+    /// A set of `count` sentences: what was written first, then dictated and everyday ones.
+    static func make(engine: DictationEngine, count: Int, written: [PracticeLine] = []) -> PracticeSession {
+        let m = Material()
+        let lines = PracticeBuilder.lines(count: count, written: written, dictations: m.dictations, terms: m.terms, practised: m.practised)
         return PracticeSession(engine: engine, lines: lines)
     }
 
@@ -87,9 +111,10 @@ final class PracticeSession: ObservableObject, Identifiable {
     // MARK: Opening and closing
 
     /// The camera stays on while practice is open, so each sentence starts without a wait.
-    func start() {
+    func start(silently: Bool) {
         guard !open else { return }
         open = true
+        self.silently = silently
         engine.startPractice()
         // A plain Space isn't delivered to a SwiftUI keyboardShortcut in a sheet, so watch for it here.
         spaceKey = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -98,7 +123,7 @@ final class PracticeSession: ObservableObject, Identifiable {
             if !event.isARepeat { MainActor.assumeIsolated { self?.press() } }
             return nil
         }
-        MediaControl.begin(engine.settings.mediaAction)
+        MediaControl.begin(silently ? .keep : engine.settings.mediaAction)
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
         do { try camera.start(deviceID: engine.settings.cameraID) } catch { phase = .again(.device(error.localizedDescription)) }
     }
@@ -108,11 +133,16 @@ final class PracticeSession: ObservableObject, Identifiable {
         open = false
         if let spaceKey { NSEvent.removeMonitor(spaceKey) }
         spaceKey = nil
-        if phase == .reading { _ = audio.stop(); _ = engine.headMotion.stop() }
+        if phase == .reading {
+            if !silently { _ = audio.stop() }
+            _ = engine.headMotion.stop()
+        }
         camera.stop()
         MediaControl.end()
         engine.shortcutsPaused = false
         engine.refreshLearning()
+        // Show what the new readings say about silent mode straight away.
+        if silently && saved > 0 { engine.checkLipReadiness() }
     }
 
     // MARK: Reading
@@ -131,9 +161,11 @@ final class PracticeSession: ObservableObject, Identifiable {
 
     private func begin() {
         held = nil
-        do { try audio.start(priority: engine.settings.micPriority) } catch {
-            phase = .again(.device(error.localizedDescription))
-            return
+        if !silently {
+            do { try audio.start(priority: engine.settings.micPriority) } catch {
+                phase = .again(.device(error.localizedDescription))
+                return
+            }
         }
         if engine.settings.airpodsMotion && HeadMotion.authorized { engine.headMotion.start() }
         clip.reset()
@@ -143,13 +175,21 @@ final class PracticeSession: ObservableObject, Identifiable {
 
     private func finish() {
         guard let line else { return }
-        let samples = audio.stop()
+        let samples = silently ? [] : audio.stop()
         let motion = engine.headMotion.stop()
         let faceShare = Double(clip.crops.count) / Double(max(1, framesSeen))
         guard faceShare > 0.6, let frames = clip.resampledFrames() else { phase = .again(.noMouth); return }
         guard frames.count >= ClipStore.frameRange.lowerBound else { phase = .again(.tooShort); return }
         guard frames.count <= ClipStore.frameRange.upperBound else { phase = .again(.tooLong); return }
         let reading = Reading(pixels: frames.pixels, count: frames.count, motion: motion)
+        if silently {
+            // Nothing to listen to, so check that you mouthed something, and for long enough to be
+            // the whole sentence (0.12 s a word is faster than anyone reads).
+            guard clip.mouthMoved else { phase = .again(.still); return }
+            guard frames.count >= line.text.split(separator: " ").count * 3 else { phase = .again(.tooShort); return }
+            save(reading)
+            return
+        }
         phase = .checking
         Task {
             let heard = await engine.hear(samples, language: language)
@@ -177,7 +217,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         guard let line else { return }
         held = nil
         guard let stored = ClipStore.save(frames: reading.pixels, frameCount: reading.count, label: line.text,
-                                          silent: false, language: language, practice: true) else {
+                                          silent: silently, language: language, practice: true) else {
             phase = .again(.notSaved)
             return
         }
@@ -226,12 +266,13 @@ final class PracticeSession: ObservableObject, Identifiable {
 
 struct PracticeSheet: View {
     @ObservedObject var session: PracticeSession
+    var silently = false
     let close: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Reading practice").font(Typo.pageTitle)
+                Text(silently ? "Silent practice" : "Reading practice").font(Typo.pageTitle)
                 Spacer()
                 if session.phase != .done {
                     Text("\(session.index + 1) of \(session.lines.count)").font(Typo.body).monospacedDigit().foregroundStyle(.secondary)
@@ -250,7 +291,7 @@ struct PracticeSheet: View {
         }
         .padding(Space.xl)
         .frame(width: 620, height: 400)
-        .onAppear { session.start() }
+        .onAppear { session.start(silently: silently) }
         .onDisappear { session.stop() }
     }
 
@@ -312,10 +353,12 @@ struct PracticeSheet: View {
 
     private var status: String {
         switch session.phase {
-        case .reading: return session.faceVisible ? "Reading. Press Space when you finish." : "I can't see your mouth. Face the camera."
+        case .reading: return session.faceVisible ? (silently ? "Watching your lips. Press Space when you finish." : "Reading. Press Space when you finish.") : "I can't see your mouth. Face the camera."
         case .checking: return "Checking\u{2026}"
         case .again(let why): return why.message
-        default: return "Press Space, read the sentence aloud the way you normally talk, then press Space again."
+        default: return silently
+            ? "Press Space, mouth the sentence without making a sound, then press Space again."
+            : "Press Space, read the sentence aloud the way you normally talk, then press Space again."
         }
     }
 
@@ -324,7 +367,7 @@ struct PracticeSheet: View {
             VStack(alignment: .leading, spacing: Space.s) {
                 Text(session.saved == 0 ? "Nothing saved this time" : "\(session.saved) sentences saved").font(Typo.reading)
                 if session.saved > 0 {
-                    Text("That's \(PracticeCard.length(session.seconds)) of clear examples of your lips. They count the next time your lip model is tuned.")
+                    Text("That's \(PracticeCard.length(session.seconds)) of clear examples of your lips. \(silently ? "Some are set aside to score how well you're read in silence. The rest count" : "They count") the next time your lip model is tuned.")
                         .font(Typo.body).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -343,29 +386,43 @@ struct PracticeCard: View {
     @ObservedObject var engine: DictationEngine
     @State private var session: PracticeSession?
     @State private var count = 20
+    /// Sentences written so far while a set is being prepared.
+    @State private var written: Int?
+    @State private var writing: Task<Void, Never>?
     @State private var done = (sentences: 0, seconds: 0.0)
-    @State private var allowed = Permission.camera.isGranted && Permission.microphone.isGranted
+    @State private var allowed = false
+    @AppStorage("practiceSilently") private var silently = false
+    /// Mouthing needs only the camera.
+    private var needed: [Permission] { silently ? [.camera] : [.camera, .microphone] }
 
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: Space.m) {
                 Text("Reading practice").font(.headline)
-                Text("Read short sentences aloud and SilentType saves how your lips move. They're made on this Mac from your own dictations and vocabulary. It knows exactly what you said, so each one is a cleaner lesson than a normal dictation.")
+                Text("Read short messages, one sentence at a time, and SilentType saves how your lips move. They're written on this Mac, about the things you usually dictate. SilentType knows exactly what you said, so each one is a cleaner lesson than a normal dictation.")
                     .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    PageTabs(items: [("Aloud", false), ("Silently", true)], selection: $silently)
+                        .disabled(written != nil)
+                    Text(silently ? "Mouth the words with no sound. People move their lips differently in silence, so this is the best lesson for Silent mode."
+                                  : "Read the way you normally talk.")
+                        .font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if done.sentences > 0 {
                     Text("\(done.sentences) sentences read so far, \(Self.length(done.seconds)) in total.")
                         .font(Typo.help).foregroundStyle(.secondary)
                 }
                 HStack(spacing: Space.s) {
                     if allowed {
-                        Button("Start practice") { session = .make(engine: engine, count: count) }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(!engine.isIdle)
+                        Button(written.map { "Writing \($0) of \(count)\u{2026}" } ?? "Start practice", action: begin)
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(!engine.isIdle || written != nil)
                         PageTabs(items: [("20 sentences", 20), ("40", 40), ("60", 60)], selection: $count)
+                            .disabled(written != nil)
                     } else {
-                        Button("Allow camera and microphone") {
+                        Button(silently ? "Allow camera" : "Allow camera and microphone") {
                             Task {
-                                for p in [Permission.camera, .microphone] where !p.isGranted { await p.request() }
+                                for p in needed where !p.isGranted { await p.request() }
                                 refresh()
                             }
                         }
@@ -375,16 +432,32 @@ struct PracticeCard: View {
             }
         }
         .onAppear(perform: refresh)
+        .onChange(of: silently) { refresh() }
+        .onDisappear { writing?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         // `item:`, not `isPresented:`, which can open with no session yet: an invisible, empty sheet
         // that blocks every click in the window.
         .sheet(item: $session, onDismiss: refresh) { session in
-            PracticeSheet(session: session, close: { self.session = nil })
+            PracticeSheet(session: session, silently: silently, close: { self.session = nil })
+        }
+    }
+
+    /// Writes a new set, then opens it.
+    private func begin() {
+        guard writing == nil else { return }
+        written = 0
+        writing = Task {
+            defer { written = nil; writing = nil }
+            let lines = await PracticeSession.write(engine: engine, count: count) { written = $0 }
+            // A dictation started in the meantime finishes first.
+            while !engine.isIdle, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            session = .make(engine: engine, count: count, written: lines)
         }
     }
 
     private func refresh() {
-        allowed = Permission.camera.isGranted && Permission.microphone.isGranted
+        allowed = needed.allSatisfy(\.isGranted)
         let clips = ClipStore.all().filter { $0.practice == true }
         done = (clips.count, clips.reduce(0) { $0 + Double($1.frameCount) } / MouthClip.framesPerSecond)
     }
