@@ -497,7 +497,7 @@ private struct SecondReaderControls: View {
                 }
             } else if engine.secondReaderInstalled {
                 HStack(spacing: 12) {
-                    Toggle("Use with the main reader", isOn: Binding(get: { engine.settings.secondLipReader }, set: { v in engine.update { $0.secondLipReader = v } }))
+                    Toggle("Use it", isOn: Binding(get: { engine.settings.secondLipReader }, set: { v in engine.update { $0.secondLipReader = v } }))
                         .toggleStyle(.switch).controlSize(.mini).font(.callout)
                     LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeSecondReader() }
                 }
@@ -513,7 +513,7 @@ private struct SecondReaderControls: View {
                 note("Only works in Silent mode, which is off.")
                 LinkButton(title: "Turn on Silent mode", icon: "mouth", tint: Theme.violet) { engine.update { $0.silentLab = true } }
             }
-            note("While it's on, new clips also keep a small grey picture of your face, on this Mac only.")
+            note("The second reader also saves a small grey picture of your face with each new clip, on this Mac only.")
         }
     }
 
