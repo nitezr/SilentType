@@ -384,6 +384,7 @@ enum PageSnapshots {
                 UserDefaults.standard.set("lips", forKey: "debugModelsTab")
                 await save(MainWindow(engine: engine, page: .models), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-models-lips.png"))
                 UserDefaults.standard.removeObject(forKey: "debugModelsTab")
+                await save(MainWindow(engine: engine, page: .learning), NSSize(width: 860, height: 1900), dir.appendingPathComponent("\(look)-learning-tall.png"))
                 // Tall enough to show the voice score under the models.
                 await save(MainWindow(engine: engine, page: .models), NSSize(width: 860, height: 1300), dir.appendingPathComponent("\(look)-models-tall.png"))
                 for (name, phase) in [("ready", VoiceScoreSession.Phase.ready), ("again", .again(.different)), ("done", .done)] {

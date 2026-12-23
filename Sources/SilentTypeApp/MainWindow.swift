@@ -319,6 +319,8 @@ struct HistoryPage: View {
 /// not how many dictations are saved, because no number of dictations promises a certain score.
 struct ReadinessRing: View {
     let accuracy: Double?
+    /// What was scored, under the number: silent and spoken scores are far apart, so say which this is.
+    var caption = "read right"
     var size: CGFloat = 110
 
     var body: some View {
@@ -331,12 +333,12 @@ struct ReadinessRing: View {
             VStack(spacing: 0) {
                 Text(accuracy.map(LipPercent.text) ?? "\u{2013}")
                     .font(.system(size: size * (size < 60 ? 0.27 : 0.24), weight: .bold, design: .rounded)).monospacedDigit()
-                if size >= 100 { Text(accuracy == nil ? "not checked" : "read right").font(.caption).foregroundStyle(.secondary) }
+                if size >= 100 { Text(accuracy == nil ? "not checked" : caption).font(.caption).foregroundStyle(.secondary) }
             }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accuracy.map { "\(LipPercent.text($0)) of words read right from your lips" } ?? "Lip reading not checked yet")
+        .accessibilityLabel(accuracy.map { "\(LipPercent.text($0)) of words read right from your lips, \(caption)" } ?? "Lip reading not checked yet")
     }
 }
 
@@ -445,11 +447,10 @@ struct LearningPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             HStack(spacing: 20) {
-                ReadinessRing(accuracy: engine.learning.silentAccuracy)
+                ReadinessRing(accuracy: engine.learning.silentAccuracy, caption: engine.learning.silentCheck == nil ? "speaking" : "silent")
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.title2.bold())
-                    Text("When you dictate by voice with Learn my lips on, SilentType keeps a small grey picture of your mouth with what you said, and of your face too while the second lip reader is on. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(headline).font(.title2.bold())
+                    Text(headlineDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -460,26 +461,21 @@ struct LearningPage: View {
             Card {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("How well it reads your lips").font(.headline)
-                    if let latest = engine.learning.latest {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Text(LipPercent.text(latest.wordAccuracy)).font(.system(size: 34, weight: .bold, design: .rounded))
-                            Text("of your words read right from lips alone, with no sound and before cleanup. Checked \(latest.date.formatted(.relative(presentation: .named))) on \(checkedOn(latest)).")
-                                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
+                    HStack(alignment: .top, spacing: Space.xl) {
+                        LipScore(title: "Mouthing silently", accuracy: engine.learning.silentCheck?.wordAccuracy, detail: silentScore)
+                        LipScore(title: "Speaking aloud", accuracy: engine.learning.latest?.wordAccuracy, detail: spokenScore)
+                    }
+                    if engine.learning.latest != nil {
+                        Divider()
+                        Text("Speaking aloud, over time").font(Typo.body.weight(.semibold))
                         AccuracyChart(points: engine.learning.history).frame(height: 150)
                         Label(tuned
                               ? "Each bar is one check, always on sentences the model never learned from. The sentences change each time, so small ups and downs are normal."
                               : "Each bar is one check of the general model on your latest 20 sentences. The sentences change each time, so the score moves up and down a little (like 8% then 4%). It won't climb properly until you tune it to your lips.",
                               systemImage: "info.circle")
                             .font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Text("Not measured yet. It checks itself every 10 dictations, or you can check now.").foregroundStyle(.secondary)
                     }
                     Divider()
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        Text("When you make no sound").font(Typo.body.weight(.semibold))
-                        Text(silentScore).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
                     HStack {
                         Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
                             .buttonStyle(QuietButtonStyle())
@@ -512,12 +508,12 @@ struct LearningPage: View {
 
             Card {
                 VStack(alignment: .leading, spacing: 10) {
-                    OptionRow(title: "Learn my lips", help: "Turns on the camera while you dictate by voice. Turn off to stop learning.") {
+                    OptionRow(title: "Learn my lips", help: "Turns on the camera while you dictate by voice, and keeps a small grey picture of your mouth with what you said, and of your face too while the second lip reader is on. The lip model learns from these. Audio is never kept.") {
                         Toggle("", isOn: Binding(get: { engine.settings.learnLips }, set: { v in engine.update { $0.learnLips = v } }))
                             .labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
-                    OptionRow(title: "Stored on this Mac", help: "\(ByteCountFormatter.string(fromByteCount: Int64(ClipStore.bytes), countStyle: .file)) in ~/Library/Application Support/SilentType/LipClips") {
+                    OptionRow(title: "\(engine.clipCount) clip\(engine.clipCount == 1 ? "" : "s") on this Mac", help: "\(ByteCountFormatter.string(fromByteCount: Int64(ClipStore.bytes), countStyle: .file)) in ~/Library/Application Support/SilentType/LipClips") {
                         Button("Delete all lip data", role: .destructive) { confirmDelete = true }.buttonStyle(QuietButtonStyle())
                     }
                 }
@@ -538,12 +534,34 @@ struct LearningPage: View {
         untilSilentCheck = engine.silentReadingsUntilCheck
     }
 
+    private var headline: String {
+        if engine.learning.silentCheck != nil { return "Your Silent mode score" }
+        return engine.learning.latest == nil ? "No score yet" : "No Silent mode score yet"
+    }
+
+    private var headlineDetail: String {
+        let spoken = engine.learning.latest.map { LipPercent.text($0.wordAccuracy) }
+        if let check = engine.learning.silentCheck {
+            let text = "When you mouth words without a sound, it gets \(LipPercent.text(check.wordAccuracy)) of them right."
+            return spoken.map { text + " When you speak aloud, it reads \($0) from your lips. That's a separate score, and not what to expect in Silent mode." } ?? text
+        }
+        if let spoken {
+            return "When you speak aloud, it reads \(spoken) of your words from your lips. Silence is usually harder. Do some reading practice with Silently picked to get your Silent mode score."
+        }
+        return "It learns your lips while you dictate by voice, and checks itself every 10 dictations. How far it gets differs from person to person."
+    }
+
     private var silentScore: String {
         if let check = engine.learning.silentCheck {
-            return "\(LipPercent.text(check.wordAccuracy)) of your words read right, checked \(check.date.formatted(.relative(presentation: .named))) on \(check.tested) silent readings it never learned from. This is the score to go by before you switch to Silent."
+            return "This is what to expect in Silent mode. Checked \(check.date.formatted(.relative(presentation: .named))) on \(check.tested) silent readings it never learned from."
         }
         if untilSilentCheck == 0 { return "Not measured yet. Press Check now." }
-        return "Not measured yet. Lips move differently in silence, so the score above can be too hopeful. Do some reading practice with Silently picked to find out."
+        return "Not measured yet. Do some reading practice with Silently picked to find out."
+    }
+
+    private var spokenScore: String {
+        guard let latest = engine.learning.latest else { return "Not measured yet. It checks itself every 10 dictations, or you can check now." }
+        return "Read from the video alone, while you were talking. Lips are easier to read then. Checked \(latest.date.formatted(.relative(presentation: .named))) on \(checkedOn(latest))."
     }
 
     private var silentAdvice: String {
@@ -559,6 +577,23 @@ struct LearningPage: View {
         case ..<0.8: return "At \(pct)% expect mistakes in most sentences. Fine for short notes you'll check, but not yet a replacement for your voice."
         default: return "At \(pct)% SilentType reads most of what you mouth. Check what it types, and switch whenever you like."
         }
+    }
+}
+
+/// One lip score with what was measured, so silent and spoken scores can't be mistaken for each other.
+struct LipScore: View {
+    let title: String
+    let accuracy: Double?
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(title).font(Typo.body.weight(.semibold))
+            Text(accuracy.map(LipPercent.text) ?? "\u{2013}").font(.system(size: 34, weight: .bold, design: .rounded))
+            Text(detail).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -685,7 +720,7 @@ struct TuningComparison: View {
 
     private var note: String {
         let when = result.date.formatted(.relative(presentation: .named))
-        var text = "Words read right from lips alone, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
+        var text = "Words read right from lips alone while you spoke aloud, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
         if let previous = result.previous, let now = result.tunedOnSame {
             text += " On the ones your previous model hadn't learned from either, it got \(LipPercent.text(previous)) and this one \(LipPercent.text(now))."
         }
