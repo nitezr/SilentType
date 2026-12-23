@@ -54,7 +54,6 @@ final class DictationEngine: ObservableObject {
 
     let camera = Camera()
     private let audio = AudioRecorder()
-    let headMotion = HeadMotion()
     private let speech = SpeechEngine()
     private let hotkey = Hotkey()
     private let corrections = CorrectionWatcher()
@@ -388,7 +387,6 @@ final class DictationEngine: ObservableObject {
                 return
             }
         }
-        if settings.airpodsMotion && cameraOn && HeadMotion.authorized { headMotion.start() }
         clip.reset()
         framesSeen = 0
         mouth = nil
@@ -460,7 +458,6 @@ final class DictationEngine: ObservableObject {
         stopDraft()
         levelTimer?.invalidate()
         if cameraOn { camera.stop() }
-        _ = headMotion.stop()
         if settings.inputMode != .silent { _ = audio.stop() }
         phase = .idle
     }
@@ -481,7 +478,6 @@ final class DictationEngine: ObservableObject {
         levelTimer?.invalidate()
         level = 0
         if cameraOn { camera.stop() }
-        let motion = headMotion.stop()
         let mode = settings.inputMode
         let samples = mode == .silent ? [] : audio.stop()
         // How much you'd said before the camera first saw your mouth.
@@ -581,7 +577,6 @@ final class DictationEngine: ObservableObject {
                                             label: RulesCleanup.format(label, style: .verbatim), silent: false,
                                             language: language, startsLate: label != raw[0])?.id
                 }
-                if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
             }
