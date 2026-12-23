@@ -23,6 +23,10 @@ enum SilentTypeMain {
             Task.detached { await TuneNow.run() }
             dispatchMain()
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_MEMORY"] != nil {
+            TuneMemory.run()
+            return
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_TRIAL"] != nil {
             TuneTrial.run()
             return
@@ -462,7 +466,7 @@ enum TuneTrial {
                 let reader = LipReader(network: network, tokens: network.tokens)
                 reader.options.maxTokens = tokenLimit
                 return Dictionary(uniqueKeysWithValues: test.compactMap { c in
-                    inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) }
+                    autoreleasepool { inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) } }
                 })
             }
             // `later` leaves out what the model tuned on 19 December learned from.
@@ -494,8 +498,8 @@ enum TuneTrial {
                 let most = Int(values["clips"] ?? 0), withPractice = values["practice"] != 0
                 for c in clips + (withPractice ? practice : []) {
                     guard let frames = ClipStore.frames(c), let tokens = pieces.encode(c.label) else { continue }
-                    samples[c.id] = try (0..<views).compactMap { v in
-                        try ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).map { try trainer.sample($0, tokens: tokens) }
+                    samples[c.id] = (0..<views).compactMap { v in
+                        autoreleasepool { ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).flatMap { try? trainer.sample($0, tokens: tokens) } }
                     }
                 }
                 var scores: [String: Double] = [:]
@@ -508,7 +512,7 @@ enum TuneTrial {
                     let train = pool.compactMap { samples[$0.id] }
                     print("fold \(fold): learning from \(train.count)")
                     for _ in 0..<rounds {
-                        for s in train.shuffled(using: &random) { try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) }
+                        for s in train.shuffled(using: &random) where !s.isEmpty { try autoreleasepool { _ = try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) } }
                     }
                     let out = scratch.appendingPathComponent("\(UUID().uuidString)", isDirectory: true)
                     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -535,11 +539,62 @@ enum TuneNow {
             var state = Learning.load()
             state.lastTuning = result
             Learning.save(state)
-            print("done in \(Int(Date().timeIntervalSince(start)))s: \(result)")
+            print("done in \(Int(Date().timeIntervalSince(start)))s, most memory \(LipTrainer.memoryPeak / 1_048_576) MB: \(result)")
             exit(0)
         } catch {
             print("failed: \(error)")
             exit(1)
         }
+    }
+}
+
+/// Development aid: how much memory learning takes for each clip length (`SILENTTYPE_TUNE_MEMORY=1`).
+enum TuneMemory {
+    static func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        func mark(_ what: String) {
+            let used = LipTrainer.memoryInUse
+            print(String(format: "%6d MB, most %6d MB  %@", used / 1_048_576, LipTrainer.memoryPeak / 1_048_576, what))
+            if used > 5 << 30 { print("too much, stopping"); exit(1) }
+        }
+        do {
+            guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); return }
+            mark("start")
+            let trainer = try LipTrainer(folder: folder)
+            mark("trainer")
+            var network: CoreMLLipNetwork? = try CoreMLLipNetwork(folder: folder)
+            var samples: [LipTrainer.Sample] = [], inputs: [MouthClip] = []
+            for clip in ClipStore.all().filter({ $0.readable && !$0.silent }) {
+                autoreleasepool {
+                    guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                          let sample = try? trainer.sample(input, tokens: Array(repeating: 100, count: 20)) else { return }
+                    samples.append(sample)
+                    if inputs.count < 3 { inputs.append(input) }
+                }
+            }
+            mark("front-end, \(samples.count) clips")
+            trainer.finishSampling()
+            mark("front-end freed")
+            for (sample, input) in zip(samples, inputs) {
+                print("  \(sample.frames) frames, difference from Core ML: \(try trainer.difference(sample, input, network!))")
+            }
+            network = nil
+            mark("compared with Core ML")
+            guard let long = samples.max(by: { $0.frames < $1.frames }) else { return }
+            for frames in [120, 250, 500, 120] {
+                let features = (0..<(frames * 512)).map { long.features[$0 % long.features.count] }
+                let sample = LipTrainer.Sample(features: features, frames: frames, tokens: Array(repeating: 100, count: min(90, frames / 5)))
+                let start = Date()
+                for _ in 0..<3 { try trainer.learn(sample) }
+                mark("learned \(frames) three times in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+            }
+            autoreleasepool { trainer.forgetGraphs() }
+            mark("graphs dropped")
+            let sizes = [128, 256, 512].map { size in samples.filter { $0.frames <= size && $0.frames > (size == 128 ? 0 : size / 2) }.count }
+            print("  clips up to 128, 256 and 512 frames: \(sizes)")
+            let start = Date()
+            for sample in samples { try trainer.learn(sample) }
+            mark("one round over \(samples.count) clips in \(Int(Date().timeIntervalSince(start))) s")
+        } catch { print("failed: \(error)") }
     }
 }

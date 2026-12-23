@@ -14,11 +14,13 @@ public final class LipTrainer {
         case noGPU
         case tooLong
         case diverged
+        case memory
         public var errorDescription: String? {
             switch self {
             case .noGPU: return "This Mac's graphics chip can't be used for tuning."
             case .tooLong: return "A dictation is too long to learn from."
             case .diverged: return "Tuning didn't settle, so nothing was changed."
+            case .memory: return "Tuning stopped because it needed too much memory. Nothing was changed."
             }
         }
     }
@@ -38,6 +40,12 @@ public final class LipTrainer {
         public let frames: Int
         public let tokens: [Int]
 
+        public init(features: [Float], frames: Int, tokens: [Int]) {
+            self.features = features
+            self.frames = frames
+            self.tokens = tokens
+        }
+
         /// The same dictation with a few frames hidden, so the model can't lean on any one moment.
         public func blinking<R: RandomNumberGenerator>(using random: inout R) -> Sample {
             guard frames > 20 else { return self }
@@ -50,7 +58,15 @@ public final class LipTrainer {
     }
 
     static let maxFrames = 512
+    private static let smallMac = ProcessInfo.processInfo.physicalMemory < 12 << 30
+    /// The longest dictation learned from. Long ones take the most memory, so a Mac with 8 GB leaves
+    /// out those over about 10 seconds.
+    static var longest: Int { smallMac ? 256 : maxFrames }
+    /// Tuning stops, changing nothing, if the app ever uses more than this.
+    static var memoryLimit: Int { smallMac ? 4 << 30 : 6 << 30 }
     static let maxTokens = 95
+    /// Frames the visual front-end reads at once, and how many at each end are only context.
+    private static let window = 64, windowEdge = 2
     private static let width = 768, heads = 12
     fileprivate static let featureWidth = 512
     private static let encoderLayers = 12, decoderLayers = 6
@@ -70,7 +86,7 @@ public final class LipTrainer {
     /// Frozen weights on the GPU, shared by every graph.
     private var buffers: [String: MPSGraphTensorData] = [:]
     private var trainGraphs: [String: TrainGraph] = [:]
-    private var frontGraphs: [Int: FrontGraph] = [:]
+    private var frontGraph: FrontGraph?
 
     /// The add-on being trained: `<layer>_<q|v>_<a|b>`.
     private var adapter: [String: Parameter] = [:]
@@ -119,24 +135,41 @@ public final class LipTrainer {
 
     /// Runs the frozen visual front-end once, so training never repeats it.
     public func sample(_ clip: MouthClip, tokens: [Int]) throws -> Sample {
-        guard clip.frameCount <= Self.maxFrames, !tokens.isEmpty, tokens.count <= Self.maxTokens else { throw Problem.tooLong }
-        let padded = Self.bucket(clip.frameCount, in: [64, 128, 192, 256, 384, 512])
-        let graph = try frontGraphs[padded] ?? makeFrontGraph(frames: padded)
-        frontGraphs[padded] = graph
-        let side = MouthClip.side
-        let pixels = clip.pixels + [Float](repeating: 0, count: (padded - clip.frameCount) * side * side)
-        return try autoreleasepool {
-            var feeds = graph.weights
-            feeds[graph.input] = data(pixels, [padded, 1, side, side])
-            let out = graph.graph.run(with: queue, feeds: feeds, targetTensors: [graph.output], targetOperations: nil)
-            let all = read(out[graph.output]!, count: padded * Self.featureWidth)
-            return Sample(features: Array(all.prefix(clip.frameCount * Self.featureWidth)), frames: clip.frameCount, tokens: tokens)
+        guard clip.frameCount <= Self.longest, !tokens.isEmpty, tokens.count <= Self.maxTokens else { throw Problem.tooLong }
+        let graph = try frontGraph ?? makeFrontGraph(frames: Self.window)
+        frontGraph = graph
+        let picture = MouthClip.side * MouthClip.side, edge = Self.windowEdge, width = Self.featureWidth
+        var features: [Float] = []
+        features.reserveCapacity(clip.frameCount * width)
+        // A frame's features depend on the two frames either side of it, so the clip is read in
+        // overlapping windows. Memory stays the same however long the clip is.
+        for start in stride(from: 0, to: clip.frameCount, by: Self.window - 2 * edge) {
+            autoreleasepool {
+                var pixels = [Float](repeating: 0, count: Self.window * picture)
+                let first = max(0, start - edge), last = min(clip.frameCount, start - edge + Self.window)
+                let offset = (first - (start - edge)) * picture
+                pixels.replaceSubrange(offset..<(offset + (last - first) * picture), with: clip.pixels[(first * picture)..<(last * picture)])
+                var feeds = graph.weights
+                feeds[graph.input] = data(pixels, [Self.window, 1, MouthClip.side, MouthClip.side])
+                let out = graph.graph.run(with: queue, feeds: feeds, targetTensors: [graph.output], targetOperations: nil)
+                let all = read(out[graph.output]!, count: Self.window * width)
+                let count = min(Self.window - 2 * edge, clip.frameCount - start)
+                features += all[(edge * width)..<((edge + count) * width)]
+            }
         }
+        return Sample(features: features, frames: clip.frameCount, tokens: tokens)
+    }
+
+    /// Frees the visual front-end once every clip has been through it.
+    public func finishSampling() {
+        frontGraph = nil
+        buffers = buffers.filter { !$0.key.hasPrefix("frontend_") }
     }
 
     /// One learning step on one dictation. Returns its loss before the step.
     @discardableResult
     public func learn(_ sample: Sample) throws -> Float {
+        guard Self.memoryInUse < Self.memoryLimit else { throw Problem.memory }
         let graph = try trainGraph(for: sample)
         var gradients: [String: [Float]] = [:]
         let loss: Float = autoreleasepool {
@@ -215,6 +248,23 @@ public final class LipTrainer {
         }
     }
 
+    /// Frees the working memory of every graph. The next step makes the one it needs again.
+    public func forgetGraphs() { trainGraphs = [:] }
+
+    /// The memory this app is using now, in bytes, counted the way Activity Monitor does.
+    public static var memoryInUse: Int { Int(vmInfo.phys_footprint) }
+    /// The most it has used since it was opened.
+    public static var memoryPeak: Int { Int(vmInfo.ledger_phys_footprint_peak) }
+
+    private static var vmInfo: task_vm_info_data_t {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        _ = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return info
+    }
+
     // MARK: Graphs
 
     private struct TrainGraph {
@@ -233,12 +283,13 @@ public final class LipTrainer {
         let input, output: MPSGraphTensor
     }
 
-    /// Lengths are rounded up to a few sizes, so only a few graphs are ever compiled.
+    /// Lengths are rounded up to a few sizes. Each size keeps its own working memory on the GPU, so
+    /// there are only three.
     private static func bucket(_ n: Int, in sizes: [Int]) -> Int { sizes.first { $0 >= n } ?? sizes.last! }
 
     private func trainGraph(for sample: Sample) throws -> TrainGraph {
-        let frames = Self.bucket(sample.frames, in: [64, 128, 192, 256, 384, 512])
-        let tokens = Self.bucket(sample.tokens.count + 1, in: [32, 64, 96])
+        let frames = Self.bucket(sample.frames, in: [128, 256, 512])
+        let tokens = Self.maxTokens + 1
         let key = "\(frames)x\(tokens)"
         if let made = trainGraphs[key] { return made }
         let made = try makeTrainGraph(frames: frames, tokens: tokens)
