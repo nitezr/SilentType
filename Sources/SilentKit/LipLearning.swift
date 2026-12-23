@@ -317,8 +317,15 @@ public enum Learning {
 
     /// Word accuracy: 1 − word error rate, floored at 0.
     public static func wordAccuracy(reference: String, hypothesis: String) -> Double {
+        let r = words(reference)
+        guard !r.isEmpty else { return words(hypothesis).isEmpty ? 1 : 0 }
+        return max(0, 1 - Double(wordErrors(reference: reference, hypothesis: hypothesis)) / Double(r.count))
+    }
+
+    /// How many words are wrong, left out or added.
+    public static func wordErrors(reference: String, hypothesis: String) -> Int {
         let r = words(reference), h = words(hypothesis)
-        guard !r.isEmpty else { return h.isEmpty ? 1 : 0 }
+        guard !r.isEmpty else { return h.count }
         var prev = Array(0...h.count)
         for i in 1...r.count {
             var cur = [i] + Array(repeating: 0, count: h.count)
@@ -327,7 +334,7 @@ public enum Learning {
             }
             prev = cur
         }
-        return max(0, 1 - Double(prev[h.count]) / Double(r.count))
+        return prev[h.count]
     }
 
     public static func words(_ s: String) -> [String] {

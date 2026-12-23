@@ -677,3 +677,50 @@ final class LabelCheckTests: XCTestCase {
         XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
     }
 }
+
+final class VoiceScoreTests: XCTestCase {
+    func testCountsWrongMissingAndAddedWords() {
+        let m = VoiceScore.Model(id: "a", readings: [
+            ("Send me the deck.", "send me the deck"),
+            ("Send me the deck.", "Send me a deck"),
+            ("Send me the deck.", "Send the deck now"),
+        ])
+        XCTAssertEqual(m.words, 12)
+        XCTAssertEqual(m.wrong, 3)
+        XCTAssertEqual(m.misses.map(\.heard), ["Send me a deck", "Send the deck now"])
+        XCTAssertEqual(m.percent, "75%")
+    }
+
+    func testNeverRoundsUpToPerfect() {
+        let sentence = Array(repeating: "word", count: 400).joined(separator: " ")
+        XCTAssertEqual(VoiceScore.Model(id: "a", readings: [(sentence, sentence + " extra")]).percent, "99%")
+        XCTAssertEqual(VoiceScore.Model(id: "a", readings: [(sentence, sentence)]).percent, "100%")
+    }
+
+    func testHearingNothingIsZero() {
+        XCTAssertEqual(VoiceScore.Model(id: "a", readings: [("Send me the deck.", "")]).percent, "0%")
+        XCTAssertEqual(VoiceScore.Model(id: "a", readings: [("Hi.", "far too many words here")]).accuracy, 0)
+    }
+
+    func testBestModelComesFirst() {
+        let worse = VoiceScore.Model(id: "worse", readings: [("Send me the deck.", "Send me a neck")])
+        let better = VoiceScore.Model(id: "better", readings: [("Send me the deck.", "Send me the deck")])
+        XCTAssertEqual(VoiceScore(date: Date(), sentences: 1, models: [worse, better]).models.map(\.id), ["better", "worse"])
+    }
+
+    func testSentencesHaveNothingSpelledTwoWays() {
+        XCTAssertEqual(Set(VoiceScore.testSentences).count, 20)
+        for s in VoiceScore.testSentences { XCTAssertNil(s.rangeOfCharacter(from: .decimalDigits), s) }
+    }
+
+    func testSavesAndLoads() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        setenv("SILENTTYPE_HOME", home.path, 1)
+        defer { unsetenv("SILENTTYPE_HOME"); try? FileManager.default.removeItem(at: home) }
+        XCTAssertNil(VoiceScore.load())
+        let score = VoiceScore(date: Date(timeIntervalSince1970: 1_000_000), sentences: 1,
+                               models: [.init(id: "a", readings: [("Send me the deck.", "Send me a deck")])])
+        try score.save()
+        XCTAssertEqual(VoiceScore.load(), score)
+    }
+}

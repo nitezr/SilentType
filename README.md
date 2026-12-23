@@ -29,6 +29,7 @@
 - **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
 - **Everyday dictation basics.** A microphone order (the first connected mic wins; Bluetooth headset mics go last so your music keeps full quality), start and stop sounds, a live preview while you talk, and spoken commands ("new line", "new paragraph", "bullet point").
 - **History and stats.** Search, copy, delete or export past dictations, re-paste the last one from the menu, and see words today, speaking speed and time saved.
+- **Your own voice score.** Read 20 sentences aloud and see how many words each voice model on your Mac gets right, so you can pick the one that hears you best.
 - **Transcribe files.** Drop an audio or video file onto Home to get its text, all on your Mac.
 - **Reliable paste.** Text is typed at your cursor and also left on the clipboard, so ⌘V always works as a backup.
 - **Built for AI agents.** A bundled `silenttype` command doubles as an MCP server, so Claude or ChatGPT can bulk-add vocabulary and tune settings locally.
