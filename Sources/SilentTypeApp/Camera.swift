@@ -70,6 +70,15 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
 
     var isRunning: Bool { session.isRunning }
 
+    /// Finds and sets up the camera without turning it on, so the first dictation doesn't have to
+    /// (that takes up to half a second, and the microphone would wait for it).
+    func prepare(deviceID: String?) {
+        queue.async { [self] in
+            guard !session.isRunning, configuredID != .some(deviceID) || session.inputs.isEmpty else { return }
+            try? configure(deviceID: deviceID)
+        }
+    }
+
     func start(deviceID: String?) throws {
         try queue.sync {
             if configuredID != .some(deviceID) || session.inputs.isEmpty { try configure(deviceID: deviceID) }
