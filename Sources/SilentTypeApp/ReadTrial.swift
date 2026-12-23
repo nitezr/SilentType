@@ -54,8 +54,18 @@ enum ReadTrial {
         print("clips \(all.count), held out \(all.filter(\.heldOut).count), vocabulary \(terms.count), tuned model \(tuned != nil)")
 
         var totals: [String: [Bool: [Double]]] = [:]
-        var rows: [Row] = []
-        for (n, clip) in all.enumerated() {
+        // Written after every clip, so a stopped run carries on where it was.
+        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        let file = URL(fileURLWithPath: path + "/readings.json")
+        var rows = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Row].self, from: $0) } ?? []
+        for row in rows {
+            for (name, found) in row.readings {
+                totals[name, default: [:]][row.heldOut, default: []].append(Learning.wordAccuracy(reference: row.label, hypothesis: found.first?.text ?? ""))
+                totals[name + " (best of 20)", default: [:]][row.heldOut, default: []].append(found.map { Learning.wordAccuracy(reference: row.label, hypothesis: $0.text) }.max() ?? 0)
+            }
+        }
+        let done = Set(rows.map(\.id))
+        for (n, clip) in all.enumerated() where !done.contains(clip.id) {
             autoreleasepool {
                 guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount) else { return }
                 // Only sentences from before this one, and never the same sentence.
@@ -98,11 +108,10 @@ enum ReadTrial {
                     read("tuned+flip+general habits.2", tuned, Together.join([t, tf, g])) { $0.habits = habits; $0.habitWeight = 0.2 }
                 }
                 rows.append(row)
+                try? JSONEncoder().encode(rows).write(to: file, options: .atomic)
                 if n % 10 == 9 { print("\(n + 1) of \(all.count)") }
             }
         }
-        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(rows).write(to: URL(fileURLWithPath: path + "/readings.json"))
         for name in totals.keys.sorted() {
             let held = totals[name]?[true] ?? [], rest = totals[name]?[false] ?? []
             func mean(_ x: [Double]) -> Double { x.isEmpty ? 0 : 100 * x.reduce(0, +) / Double(x.count) }
