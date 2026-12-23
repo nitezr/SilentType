@@ -12,22 +12,32 @@ import SilentKit
 @MainActor
 enum MediaControl {
     private static var paused: [Player] = []
+    /// Paused players about to start again, a moment after dictation ends.
+    private static var waiting: [Player] = []
+    private static var resumeWork: DispatchWorkItem?
     private static var savedVolume: Float32?
     /// Bumped on every begin/end so a slow check can't pause after dictation already ended.
     private static var generation = 0
 
-    enum Player: Equatable { case nowPlaying, app(String) }
+    /// `nowPlaying` holds the app that was playing, so only that app is started again.
+    enum Player: Equatable { case nowPlaying(String), app(String) }
 
     static func begin(_ action: MediaAction) {
         end()
+        // Dictating again straight away: what was about to start again stays paused.
+        resumeWork?.cancel()
+        let held = waiting
+        waiting = []
+        if action == .pause, !held.isEmpty { paused = held; return }
+        resume(held)
         switch action {
         case .keep: return
         case .pause:
             let gen = generation
             Task { @MainActor in
                 var found: [Player] = []
-                if await NowPlaying.isPlaying(), NowPlaying.send(.pause) {
-                    found.append(.nowPlaying)
+                if let now = await NowPlaying.state(), now.playing, NowPlaying.send(.pause) {
+                    found.append(.nowPlaying(now.app))
                 } else {
                     found = ScriptablePlayers.pausePlaying().map { .app($0) }
                 }
@@ -45,7 +55,10 @@ enum MediaControl {
         let toResume = paused
         paused = []
         if !toResume.isEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { resume(toResume) }
+            waiting = toResume
+            let work = DispatchWorkItem { MainActor.assumeIsolated { waiting = []; resume(toResume) } }
+            resumeWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
         }
         if let v = savedVolume {
             savedVolume = nil
@@ -56,7 +69,12 @@ enum MediaControl {
     private static func resume(_ players: [Player]) {
         for p in players {
             switch p {
-            case .nowPlaying: _ = NowPlaying.send(.play)
+            case .nowPlaying(let app):
+                Task {
+                    // Only if it's still the current player and still paused. Otherwise "play"
+                    // could start something you never had on.
+                    if let now = await NowPlaying.state(), !now.playing, now.app == app { _ = NowPlaying.send(.play) }
+                }
             case .app(let name): ScriptablePlayers.play(name)
             }
         }
@@ -115,42 +133,59 @@ enum MediaControl {
     }
 }
 
-/// The system's Now Playing state, through the MediaRemote framework (loaded at run time).
-/// If macOS doesn't answer, SilentType assumes nothing is playing and leaves media alone.
-private enum NowPlaying {
+/// The system's Now Playing state: any app or browser tab that shows in Control Center.
+///
+/// Since macOS 15.4 the MediaRemote framework tells ordinary apps that nothing is playing, so the
+/// question goes through macOS's own `osascript`, which still gets the real answer (about 0.1 s).
+/// Sending pause and play still works from here. If macOS doesn't answer, SilentType assumes
+/// nothing is playing and leaves media alone.
+enum NowPlaying {
     enum Command: Int32 { case play = 0, pause = 1 }
-    private typealias IsPlaying = @convention(c) (DispatchQueue, @escaping (Bool) -> Void) -> Void
     private typealias Send = @convention(c) (Int32, CFDictionary?) -> Bool
 
     private static let handle = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW)
-    private static let isPlayingFn: IsPlaying? = handle.flatMap { dlsym($0, "MRMediaRemoteGetNowPlayingApplicationIsPlaying") }
-        .map { unsafeBitCast($0, to: IsPlaying.self) }
     private static let sendFn: Send? = handle.flatMap { dlsym($0, "MRMediaRemoteSendCommand") }
         .map { unsafeBitCast($0, to: Send.self) }
 
-    static func isPlaying() async -> Bool {
-        guard let isPlayingFn else { return false }
-        return await withCheckedContinuation { done in
-            let once = Once()
-            isPlayingFn(DispatchQueue.main) { playing in once.run { done.resume(returning: playing) } }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { once.run { done.resume(returning: false) } }
+    struct State: Decodable, Equatable {
+        var playing: Bool
+        /// Bundle id of the player, such as com.spotify.client.
+        var app: String
+    }
+
+    private static let script = """
+    $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
+    const now = $.NSClassFromString('MRNowPlayingRequest');
+    JSON.stringify({ playing: !!now.localIsPlaying, app: ObjC.unwrap(now.localNowPlayingPlayerPath.client.bundleIdentifier) || '' })
+    """
+
+    /// What is playing now, or nil when nothing has played or macOS doesn't say within a second.
+    static func state() async -> State? {
+        await withCheckedContinuation { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let p = Process(), out = Pipe()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                p.arguments = ["-l", "JavaScript", "-e", script]
+                p.standardOutput = out
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { done.resume(returning: nil); return }
+                let late = DispatchWorkItem { p.terminate() }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: late)
+                let data = out.fileHandleForReading.readDataToEndOfFile()
+                late.cancel()
+                done.resume(returning: decode(data))
+            }
         }
+    }
+
+    static func decode(_ data: Data) -> State? {
+        guard let s = try? JSONDecoder().decode(State.self, from: data), !s.app.isEmpty else { return nil }
+        return s
     }
 
     static func send(_ command: Command) -> Bool {
         guard let sendFn else { return false }
         return sendFn(command.rawValue, nil)
-    }
-
-    private final class Once: @unchecked Sendable {
-        private var done = false
-        private let lock = NSLock()
-        func run(_ body: () -> Void) {
-            lock.lock(); defer { lock.unlock() }
-            guard !done else { return }
-            done = true
-            body()
-        }
     }
 }
 
@@ -175,5 +210,22 @@ private enum ScriptablePlayers {
               NSWorkspace.shared.runningApplications.contains(where: { $0.bundleIdentifier == id }) else { return }
         var error: NSDictionary?
         NSAppleScript(source: "tell application id \"\(id)\" to play")?.executeAndReturnError(&error)
+    }
+}
+
+/// Development aid: pauses what's playing for two seconds with the same code a dictation uses, and
+/// prints what macOS says at each step (`SILENTTYPE_MEDIA_CHECK=1`).
+enum MediaCheck {
+    @MainActor static func run() async {
+        func say(_ step: String) async { print(step, await NowPlaying.state().map { "\($0.app) playing=\($0.playing)" } ?? "nothing") }
+        await say("before:")
+        MediaControl.begin(.pause)
+        try? await Task.sleep(for: .seconds(1))
+        await say("while dictating:")
+        try? await Task.sleep(for: .seconds(1))
+        MediaControl.end()
+        try? await Task.sleep(for: .seconds(1.5))
+        await say("after:")
+        exit(0)
     }
 }
