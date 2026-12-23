@@ -7,11 +7,15 @@ public struct MouthClip: Sendable {
     public static let framesPerSecond = 25.0
 
     public let pixels: [Float]
+    /// The whole face in the same frames, for the second reader. nil when only the mouth was kept.
+    public let face: [Float]?
     public let frameCount: Int
 
-    public init(pixels: [Float], frameCount: Int) {
+    public init(pixels: [Float], face: [Float]? = nil, frameCount: Int) {
         precondition(pixels.count == frameCount * Self.side * Self.side, "clip size mismatch")
+        precondition(face == nil || face?.count == pixels.count, "face size mismatch")
         self.pixels = pixels
+        self.face = face
         self.frameCount = frameCount
     }
 
@@ -23,6 +27,7 @@ public struct MouthClip: Sendable {
 public struct EncodedClip: @unchecked Sendable {
     public let frames: Int
     public let vocab: Int
+    /// Empty when the network has no CTC output, as with FLARE.
     public let ctc: [Float]
     public let memory: AnyObject?
 
@@ -34,7 +39,8 @@ public struct EncodedClip: @unchecked Sendable {
     }
 }
 
-/// The two networks behind lip reading. `CoreMLLipNetwork` is the real one; tests use a fake.
+/// The encoder and decoder behind a lip reader. `CoreMLLipNetwork` and `FlareNetwork` are the real
+/// ones; tests use a fake.
 public protocol LipNetwork: Sendable {
     func encode(_ clip: MouthClip) throws -> EncodedClip
     /// Log-probabilities of the next token after each prefix, one row of `vocab` per prefix.

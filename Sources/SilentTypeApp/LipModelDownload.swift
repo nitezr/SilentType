@@ -1,29 +1,52 @@
+import CoreML
 import CryptoKit
 import Foundation
+import LipReader
 import SilentKit
 
-/// Fetches the lip reading model only when the user asks for it, checks it, and unpacks it
+/// Fetches a lip reading model only when the user asks for it, checks it, and unpacks it
 /// into SilentType's Models folder. Nothing here runs at install or first launch.
-enum LipModelPackage {
-    static let url = URL(string: "https://github.com/nitezr/SilentType/releases/download/lip-model-v1/SilentType-LipModel-v1.zip")!
-    static let sha256 = "b6036bdd67b5170385567e1b15512692614f330cb37c87a044929f7ea5145509"
-    static let sizeMB = 220
-    static let items = ["LipEncoder.mlmodelc", "LipDecoder.mlmodelc", "vocab.txt"]
+struct LipModelPackage: Sendable {
+    let url: URL
+    let sha256: String
+    let sizeMB: Int
+    /// What ends up in the Models folder. A `.mlmodelc` may be in the zip as an `.mlpackage`, which
+    /// is compiled for this Mac.
+    let items: [String]
+
+    static let main = LipModelPackage(
+        url: URL(string: "https://github.com/nitezr/SilentType/releases/download/lip-model-v1/SilentType-LipModel-v1.zip")!,
+        sha256: "b6036bdd67b5170385567e1b15512692614f330cb37c87a044929f7ea5145509", sizeMB: 220,
+        items: ["LipEncoder.mlmodelc", "LipDecoder.mlmodelc", "vocab.txt"])
+
+    /// FLARE Large, the optional second reader.
+    static let second = LipModelPackage(
+        url: URL(string: "https://github.com/nitezr/SilentType/releases/download/lip-model-flare-v1/SilentType-FLARE-v1.zip")!,
+        sha256: "665527a4c05fe38b0325272ff2027ac5ab03420b0c8d279864ab9127877a60b3", sizeMB: 351, items: FlareNetwork.files)
+
+    var installed: Bool {
+        items.allSatisfy { FileManager.default.fileExists(atPath: Store.modelsFolder.appendingPathComponent($0).path) }
+    }
 
     enum Failure: LocalizedError {
-        case http(Int), checksum, unzip
+        case http(Int), checksum, unzip, space
         var errorDescription: String? {
             switch self {
             case .http(404): return "The model isn't published yet."
             case .http(let code): return "The server answered \(code)."
             case .checksum: return "The download was damaged. Try again."
             case .unzip: return "Couldn't unpack the model."
+            case .space: return "Not enough free disk space."
             }
         }
     }
 
     /// Downloads, verifies and installs the model. `progress` gets 0...1.
-    static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
+    func install(progress: @escaping @Sendable (Double) -> Void) async throws {
+        // Room for the zip, the unpacked files and the compiled copy.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        if let free = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
+           free < Int64(sizeMB) * 4_000_000 { throw Failure.space }
         let relay = ModelFetch.ProgressRelay(progress, expectedBytes: Int64(sizeMB) * 1_000_000)
         let session = URLSession(configuration: .default, delegate: relay, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
@@ -40,6 +63,12 @@ enum LipModelPackage {
         unzip.arguments = ["-x", "-k", file.path, staging.path]
         try unzip.run()
         unzip.waitUntilExit()
+        for item in items where item.hasSuffix(".mlmodelc") {
+            let package = staging.appendingPathComponent(item.replacingOccurrences(of: ".mlmodelc", with: ".mlpackage"))
+            guard fm.fileExists(atPath: package.path) else { continue }
+            let compiled = try await MLModel.compileModel(at: package)
+            try fm.moveItem(at: compiled, to: staging.appendingPathComponent(item))
+        }
         guard unzip.terminationStatus == 0,
               items.allSatisfy({ fm.fileExists(atPath: staging.appendingPathComponent($0).path) }) else { throw Failure.unzip }
 
@@ -52,7 +81,7 @@ enum LipModelPackage {
         progress(1)
     }
 
-    static func remove() {
+    func remove() {
         for item in items { try? FileManager.default.removeItem(at: Store.modelsFolder.appendingPathComponent(item)) }
     }
 }

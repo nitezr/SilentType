@@ -642,6 +642,18 @@ final class LabelCheckTests: XCTestCase {
         ClipStore.relabel(clip.id, to: "Please send Priya the deck.")
         XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
     }
+
+    func testTheFaceIsSavedAndDeletedWithItsClip() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        setenv("SILENTTYPE_HOME", home.path, 1)
+        defer { unsetenv("SILENTTYPE_HOME"); try? FileManager.default.removeItem(at: home) }
+        let mouth = [UInt8](repeating: 1, count: 12 * 96 * 96), face = [UInt8](repeating: 2, count: mouth.count)
+        let both = try XCTUnwrap(ClipStore.save(frames: mouth, frameCount: 12, label: "send it", silent: true, face: face))
+        XCTAssertEqual(ClipStore.face(both), face)
+        XCTAssertNil(ClipStore.face(try XCTUnwrap(ClipStore.save(frames: mouth, frameCount: 12, label: "send it", silent: true))))
+        ClipStore.delete(both.id)
+        XCTAssertNil(ClipStore.face(both))
+    }
 }
 
 final class MotionScoreTests: XCTestCase {

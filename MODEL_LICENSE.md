@@ -10,3 +10,14 @@ SilentType converts a publicly released visual speech recognition model to Core 
   used commercially. A commercial release needs a model trained on licensed data.
 
 Paper: P. Ma et al., "Auto-AVSR: Audio-Visual Speech Recognition with Automatic Labels", ICASSP 2023.
+
+## Second lip reader (optional)
+
+`tools/model/export_flare.py` converts FLARE Large to Core ML with 8-bit weights. SilentType offers it
+as a separate download in Labs.
+
+- Weights and architecture: [FLARE](https://github.com/jxzhanggg/FLARE) by Jing-Xuan Zhang, MIT licence.
+  The export uses the plain PyTorch port from [Silent Dictation](https://github.com/KeWang0622/silent-dictation)
+  (Apache License 2.0).
+- Some of its training data (LRS2 and AVYT-talking) is licensed for **non-commercial research only**,
+  so treat it like the main lip model until that is cleared.

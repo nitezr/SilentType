@@ -70,8 +70,10 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
 
     var isRunning: Bool { session.isRunning }
 
-    func start(deviceID: String?) throws {
+    /// `face`: also keep a picture of the whole face, which only the second lip reader uses.
+    func start(deviceID: String?, face: Bool = false) throws {
         try queue.sync {
+            tracker.wantsFace = face
             if configuredID != .some(deviceID) || session.inputs.isEmpty { try configure(deviceID: deviceID) }
             tracker.reset()
             timing.withLock { seen = nil }

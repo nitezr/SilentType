@@ -8,8 +8,17 @@ public struct MouthCrop: Sendable {
     public static let side = 96
     public let time: Double          // seconds, from the camera clock
     public let pixels: [UInt8]       // row-major, top row first
+    /// The whole face at the same size, unturned. Only cut when the second reader needs it.
+    public let face: [UInt8]?
     /// How open the mouth is (lip gap over mouth width), for the live meter.
     public let openness: Float
+
+    public init(time: Double, pixels: [UInt8], face: [UInt8]? = nil, openness: Float) {
+        self.time = time
+        self.pixels = pixels
+        self.face = face
+        self.openness = openness
+    }
 }
 
 /// Finds the face in each frame, then cuts out the mouth the way the lip model was trained to see
@@ -25,11 +34,15 @@ public final class MouthTracker: @unchecked Sendable {
     private var center: CGPoint?
     private var scale: CGFloat = 1
     private var angle: CGFloat = 0
+    private var faceBox: (x: CGFloat, y: CGFloat, side: CGFloat)?
+    /// Also cut out the whole face, for the second reader.
+    public var wantsFace = false
 
     public init() {}
 
     public func reset() {
         center = nil
+        faceBox = nil
     }
 
     /// nil when there's no face in the frame.
@@ -77,6 +90,11 @@ public final class MouthTracker: @unchecked Sendable {
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
             .transformed(by: transform, highQualityDownsample: true)
 
+        let face = wantsFace ? render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes)) : nil
+        return MouthCrop(time: time, pixels: render(image), face: face, openness: Self.openness(lipPoints))
+    }
+
+    private func render(_ image: CIImage) -> [UInt8] {
         let side = MouthCrop.side
         var pixels = [UInt8](repeating: 0, count: side * side)
         pixels.withUnsafeMutableBytes { ptr in
@@ -84,7 +102,27 @@ public final class MouthTracker: @unchecked Sendable {
                            bounds: CGRect(x: 0, y: 0, width: side, height: side),
                            format: .L8, colorSpace: nil)
         }
-        return MouthCrop(time: time, pixels: pixels, openness: Self.openness(lipPoints))
+        return pixels
+    }
+
+    /// A square around the face, framed like FLARE's training video: centred halfway between the eyes
+    /// and the mouth, and 1.6 times as wide as the face. The face's size comes from the eyes and mouth,
+    /// measured against full face landmarks on the 238 clips the second reader was chosen on.
+    private func faceImage(_ buffer: CVPixelBuffer, eyes: CGPoint, mouth: CGPoint, apart: CGFloat) -> CIImage {
+        let target = (x: eyes.x + 0.49 * (mouth.x - eyes.x), y: eyes.y + 0.49 * (mouth.y - eyes.y),
+                      side: 1.6 * 1.317 * (hypot(mouth.x - eyes.x, mouth.y - eyes.y) + apart))
+        let k = Self.smoothing
+        let box = faceBox.map { (x: $0.x + (target.x - $0.x) * k, y: $0.y + (target.y - $0.y) * k,
+                                 side: $0.side + (target.side - $0.side) * k) } ?? target
+        faceBox = box
+        let scale = CGFloat(MouthCrop.side) / box.side, half = CGFloat(MouthCrop.side) / 2
+        // Beyond the camera's edge, repeat the edge instead of showing black.
+        return CIImage(cvPixelBuffer: buffer)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
+            .clampedToExtent()
+            .transformed(by: CGAffineTransform(translationX: -box.x, y: -box.y)
+                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+                .concatenating(CGAffineTransform(translationX: half, y: half)), highQualityDownsample: true)
     }
 
     static func mean(_ points: [CGPoint]) -> CGPoint {
@@ -125,29 +163,42 @@ public struct ClipBuilder: Sendable {
         return open[open.count * 9 / 10] - open[open.count / 10] > 0.05
     }
 
-    /// The full 96×96 crops resampled to 25 fps, as stored for learning.
-    public func resampledFrames() -> (pixels: [UInt8], count: Int)? {
-        guard let first = crops.first, crops.count >= 2 else { return nil }
-        let count = Int((duration * MouthClip.framesPerSecond).rounded()) + 1
-        let n = MouthCrop.side * MouthCrop.side
-        var out = [UInt8](); out.reserveCapacity(count * n)
+    /// The crop nearest to each frame of a 25 fps video.
+    private func resampled() -> [MouthCrop] {
+        guard let first = crops.first, crops.count >= 2 else { return [] }
         var j = 0
-        for i in 0..<count {
+        return (0...Int((duration * MouthClip.framesPerSecond).rounded())).map { i in
             let t = first.time + Double(i) / MouthClip.framesPerSecond
             while j + 1 < crops.count && abs(crops[j + 1].time - t) <= abs(crops[j].time - t) { j += 1 }
-            out.append(contentsOf: crops[j].pixels)
+            return crops[j]
         }
-        return (out, count)
+    }
+
+    /// The full 96×96 crops resampled to 25 fps, as stored for learning. `face` is nil unless every
+    /// frame has one.
+    public func resampledFrames() -> (pixels: [UInt8], face: [UInt8]?, count: Int)? {
+        let frames = resampled()
+        guard !frames.isEmpty else { return nil }
+        let faces = frames.compactMap(\.face)
+        return (frames.flatMap(\.pixels), faces.count == frames.count ? faces.flatMap { $0 } : nil, frames.count)
     }
 
     /// Turns stored 96×96 frames (25 fps) back into lip-model input. `view` 0 is what the reader sees;
     /// others shift the crop a few pixels and mirror every second one, as extra pictures to learn from.
-    public static func clip(fromStored frames: [UInt8], count: Int, view: Int = 0) -> MouthClip? {
-        let full = MouthCrop.side, side = MouthClip.side, middle = (full - side) / 2
+    public static func clip(fromStored frames: [UInt8], face: [UInt8]? = nil, count: Int, view: Int = 0) -> MouthClip? {
         let shifts = [(0, 0), (-3, 2), (3, -2), (2, 3), (-2, -3), (4, 0), (0, -4), (-4, 1)]
-        let (dx, dy) = shifts[view % shifts.count]
-        let left = middle + dx, topRow = middle + dy, mirrored = view % 2 == 1
-        guard count > 0, frames.count == count * full * full else { return nil }
+        let shift = shifts[view % shifts.count], mirrored = view % 2 == 1
+        guard count > 0, let mouth = input(frames, count: count, shift: shift, mirrored: mirrored) else { return nil }
+        return MouthClip(pixels: mouth, face: face.flatMap { input($0, count: count, shift: shift, mirrored: mirrored) }, frameCount: count)
+    }
+
+    /// Centre-crops 96×96 frames to 88×88 and normalises them. It also flips them left-right: the
+    /// Mac's camera gives a mirror image, and the models were trained on unmirrored video (reading
+    /// your saved clips: 31% mirrored, 35% unmirrored).
+    private static func input(_ frames: [UInt8], count: Int, shift: (Int, Int), mirrored: Bool) -> [Float]? {
+        let full = MouthCrop.side, side = MouthClip.side, middle = (full - side) / 2
+        guard frames.count == count * full * full else { return nil }
+        let left = middle + shift.0, topRow = middle + shift.1
         var pixels = [Float](repeating: 0, count: count * side * side)
         for i in 0..<count {
             let src = i * full * full, dst = i * side * side
@@ -156,30 +207,11 @@ public struct ClipBuilder: Sendable {
                 for x in 0..<side { pixels[dst + y * side + x] = (Float(frames[row + (mirrored ? x : side - 1 - x)]) / 255 - mean) / std }
             }
         }
-        return MouthClip(pixels: pixels, frameCount: count)
+        return pixels
     }
 
-    /// Resamples to 25 fps by nearest frame, centre-crops 88×88 and normalises.
-    /// Both builders also flip left-right: the Mac's camera gives a mirror image, and the model
-    /// was trained on unmirrored video (reading your saved clips: 31% mirrored, 35% unmirrored).
+    /// The clip as the readers see it.
     public func build() -> MouthClip? {
-        guard let first = crops.first, crops.count >= 2 else { return nil }
-        let count = Int((duration * MouthClip.framesPerSecond).rounded()) + 1
-        let side = MouthClip.side, full = MouthCrop.side, offset = (full - side) / 2
-        var pixels = [Float](repeating: 0, count: count * side * side)
-        var j = 0
-        for i in 0..<count {
-            let t = first.time + Double(i) / MouthClip.framesPerSecond
-            while j + 1 < crops.count && abs(crops[j + 1].time - t) <= abs(crops[j].time - t) { j += 1 }
-            let src = crops[j].pixels
-            let base = i * side * side
-            for y in 0..<side {
-                let row = (y + offset) * full + offset
-                for x in 0..<side {
-                    pixels[base + y * side + x] = (Float(src[row + side - 1 - x]) / 255 - Self.mean) / Self.std
-                }
-            }
-        }
-        return MouthClip(pixels: pixels, frameCount: count)
+        resampledFrames().flatMap { Self.clip(fromStored: $0.pixels, face: $0.face, count: $0.count) }
     }
 }

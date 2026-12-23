@@ -182,3 +182,92 @@ final class ClipBuilderTests: XCTestCase {
         XCTAssertFalse(moved { $0 == 30 ? 0.9 : 0.4 }, "one bad frame isn't movement")
     }
 }
+
+final class SecondReaderTests: XCTestCase {
+    private static let table = TokenTable(pieces: ["<blank>", "▁H", "I", "<eos>"])
+
+    /// Prefers "hi" or "h", by the given probability that a sentence goes on after its first piece.
+    private struct Opinion: LipNetwork {
+        let goesOn: Float
+        func encode(_ clip: MouthClip) throws -> EncodedClip { EncodedClip(frames: clip.frameCount, vocab: 4, ctc: [], memory: nil) }
+        func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] {
+            prefixes.map { prefix in
+                let p: [Float] = switch prefix.last {
+                case 3: [0.01, 0.97, 0.01, 0.01]
+                case 1: [0.005, 0.005, goesOn, 0.99 - goesOn]
+                default: [0.01, 0.01, 0.01, 0.97]
+                }
+                return p.map { log($0) }
+            }
+        }
+    }
+
+    private func spell(_ text: String) -> [Int]? { ["h": [1], "hi": [1, 2]][text] }
+    private let clip = MouthClip(pixels: [Float](repeating: 0, count: 10 * 88 * 88), frameCount: 10)
+
+    func testScoresMatchTheSearch() throws {
+        let search = BeamSearch(network: Opinion(goesOn: 0.7), tokens: Self.table)
+        let encoded = try Opinion(goesOn: 0.7).encode(clip)
+        let found = try search.run(encoded)
+        XCTAssertEqual(found.first?.text, "hi")
+        // A result's tokens end with <eos>, which score adds itself.
+        let scores = try search.score(found.map { $0.tokens.filter { $0 != 3 } }, encoded)
+        for (a, b) in zip(found, scores) { XCTAssertEqual(a.score, b, accuracy: 1e-3) }
+    }
+
+    func testScoresMatchTheSearchWithCTC() throws {
+        let network = ScriptedNetwork(), search = BeamSearch(network: network, tokens: Self.table)
+        let encoded = try network.encode(clip), best = try XCTUnwrap(try search.run(encoded).first)
+        XCTAssertEqual(try search.score([[1, 2]], encoded)[0], best.score, accuracy: 1e-3)
+    }
+
+    func testMoreSentencesThanTheDecoderTakesAtOnce() throws {
+        struct Strict: LipNetwork {
+            func encode(_ clip: MouthClip) throws -> EncodedClip { try Opinion(goesOn: 0.5).encode(clip) }
+            func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] {
+                XCTAssertLessThanOrEqual(prefixes.count, 16)
+                XCTAssertEqual(Set(prefixes.map(\.count)).count, 1)
+                return try Opinion(goesOn: 0.5).nextToken(after: prefixes, memory: memory)
+            }
+        }
+        let scores = try BeamSearch(network: Strict(), tokens: Self.table).score((0..<20).map { $0 % 2 == 0 ? [1] : [1, 2] }, try Strict().encode(clip))
+        XCTAssertEqual(Set(scores[0..<20].enumerated().filter { $0.offset % 2 == 0 }.map(\.element)).count, 1)
+        XCTAssertEqual(scores.count, 20)
+    }
+
+    func testTheSurerReaderDecides() throws {
+        let spell = self.spell
+        func best(_ first: Float, _ second: Float) throws -> String? {
+            let reader = LipReader(network: Opinion(goesOn: first), tokens: Self.table)
+            reader.second = SecondReader(network: Opinion(goesOn: second), tokens: Self.table, encodeFirst: { spell($0) }, encodeSecond: { spell($0) })
+            return try reader.read(clip).first?.text
+        }
+        XCTAssertEqual(try best(0.55, 0.01), "h", "the second reader is sure")
+        XCTAssertEqual(try best(0.98, 0.45), "hi", "the first reader is sure")
+    }
+
+    func testFlareVocabulary() throws {
+        let vocabulary = try FlareVocabulary("<blank>\n<s>\n<unk>\n▁hel\t-3\nlo\t-3\n▁hello\t-5\n▁\t-4\n<eos>\n")
+        XCTAssertEqual(vocabulary.encoder.encode("Hello, hello"), [5, 5])
+        XCTAssertEqual(vocabulary.tokens.text(for: [3, 4]), "hello")
+        XCTAssertNil(vocabulary.encoder.encode("zoo"))
+        XCTAssertThrowsError(try FlareVocabulary("nonsense"))
+    }
+
+    func testClipsKeepTheFaceOnlyWhenEveryFrameHasOne() throws {
+        func build(faces: Int) throws -> MouthClip {
+            var builder = ClipBuilder()
+            let size = MouthCrop.side * MouthCrop.side
+            for i in 0..<20 {
+                builder.add(MouthCrop(time: Double(i) / 25, pixels: [UInt8](repeating: 100, count: size),
+                                      face: i < faces ? [UInt8](repeating: 200, count: size) : nil, openness: 0))
+            }
+            return try XCTUnwrap(builder.build())
+        }
+        let whole = try build(faces: 20)
+        XCTAssertEqual(whole.face?.count, whole.pixels.count)
+        XCTAssertGreaterThan(try XCTUnwrap(whole.face?.first), whole.pixels[0])
+        XCTAssertEqual(whole.part(3..<8).face?.count, 5 * 88 * 88)
+        XCTAssertNil(try build(faces: 19).face)
+    }
+}

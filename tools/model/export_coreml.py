@@ -115,7 +115,8 @@ def load(auto_avsr: Path, checkpoint: Path):
     return model.eval()
 
 
-def convert(module, example: dict, dynamic: dict, outputs, path: Path, description: str):
+def convert(module, example: dict, dynamic: dict, outputs, path: Path, description: str,
+            author="SilentType (weights: Auto-AVSR, non-commercial research licence)", licence="See MODEL_LICENSE.md"):
     program = torch.export.export(module, (), kwargs=example, dynamic_shapes=dynamic)
     model = ct.convert(
         program.run_decompositions({}),
@@ -127,8 +128,8 @@ def convert(module, example: dict, dynamic: dict, outputs, path: Path, descripti
         model, ct.optimize.coreml.OptimizationConfig(
             global_config=ct.optimize.coreml.OpLinearQuantizerConfig(mode="linear_symmetric")))
     model.short_description = description
-    model.author = "SilentType (weights: Auto-AVSR, non-commercial research licence)"
-    model.license = "See MODEL_LICENSE.md"
+    model.author = author
+    model.license = licence
     if path.exists():
         shutil.rmtree(path)
     model.save(str(path))

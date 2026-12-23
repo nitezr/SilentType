@@ -36,6 +36,7 @@
 - **Labs: reading practice.** Read a few short messages, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster. Read them aloud, or mouth them silently to teach it, and score, how you move your lips without sound.
 - **Labs: tunes itself to you, on your Mac.** The lip model trains on your own dictations every 24 hours, while your Mac is plugged in and you aren't dictating, or whenever you press the button on the Lip learning page. It takes a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Labs: Silent mode.** Mouth your words and the camera reads your lips. English only.
+- **Labs: a second lip reader.** An optional 351 MB download that reads your whole face next to the main lip model. On test recordings of three people, the two together read 76% of words right without a sound, against 68% for the main model alone.
 
 ## How it works
 
