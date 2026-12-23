@@ -72,6 +72,8 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var adapterVersion: String?
     /// How the last tuning went, whether or not its model was kept.
     public var lastTuning: TuningResult?
+    /// When the last tuning began, even if it was stopped or failed.
+    public var tuningStarted: Date?
     /// The installed model's score on silent readings. nil until there are enough of them.
     public var silentCheck: SilentCheck?
 
@@ -325,7 +327,7 @@ public enum Learning {
         return max(0, 1 - Double(prev[h.count]) / Double(r.count))
     }
 
-    static func words(_ s: String) -> [String] {
+    public static func words(_ s: String) -> [String] {
         s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
 }

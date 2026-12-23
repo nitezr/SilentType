@@ -43,6 +43,7 @@ enum SilentTypeMain {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let engine = DictationEngine()
     private var overlay: Overlay?
+    private lazy var autoTuner = AutoTuner(engine: engine)
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var windows: [Screen: NSWindow] = [:]
@@ -60,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setUpMainMenu()
         setUpStatusItem()
         engine.activate()
+        autoTuner.start()
         NotificationCenter.default.addObserver(forName: .openMainWindow, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.show(.main) }
         }
@@ -452,9 +454,13 @@ enum TuneTrial {
             // Repeated sentences share a quarter.
             var quarter: [String: Int] = [:]
             for (i, c) in clips.enumerated() where quarter[c.label.lowercased()] == nil { quarter[c.label.lowercased()] = i % 4 }
+            // Practice is only for learning, and never for a quarter that has the same sentence.
+            let practice = ClipStore.all().filter { $0.readable && !$0.silent && $0.practice == true && $0.frameCount <= 512 }
+            var tokenLimit = BeamSearch.Options().maxTokens
 
             func score(_ network: CoreMLLipNetwork, _ test: [LipClip]) -> [String: Double] {
                 let reader = LipReader(network: network, tokens: network.tokens)
+                reader.options.maxTokens = tokenLimit
                 return Dictionary(uniqueKeysWithValues: test.compactMap { c in
                     inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) }
                 })
@@ -468,6 +474,8 @@ enum TuneTrial {
             }
             let base = score(general, clips)
             report("general", base)
+            tokenLimit = 120
+            report("general, up to 120 pieces", score(general, clips))
             if let personal = DictationEngine.personalFolder() {
                 report("in use", score(try CoreMLLipNetwork(folder: folder, personalEncoder: personal), clips))
             }
@@ -483,7 +491,8 @@ enum TuneTrial {
                 let start = Date()
                 let trainer = try LipTrainer(folder: folder, options: options)
                 var samples: [String: [LipTrainer.Sample]] = [:]
-                for c in clips {
+                let most = Int(values["clips"] ?? 0), withPractice = values["practice"] != 0
+                for c in clips + (withPractice ? practice : []) {
                     guard let frames = ClipStore.frames(c), let tokens = pieces.encode(c.label) else { continue }
                     samples[c.id] = try (0..<views).compactMap { v in
                         try ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).map { try trainer.sample($0, tokens: tokens) }
@@ -493,7 +502,11 @@ enum TuneTrial {
                 for fold in 0..<4 {
                     trainer.reset()
                     var random = SeededRandom(seed: 1)
-                    let train = clips.filter { quarter[$0.label.lowercased()] != fold }.compactMap { samples[$0.id] }
+                    let own = Set(clips.filter { quarter[$0.label.lowercased()] == fold }.map { Learning.words($0.label) })
+                    var pool = (clips + (withPractice ? practice : [])).filter { !own.contains(Learning.words($0.label)) }.shuffled(using: &random)
+                    if most > 0 { pool = Array(pool.prefix(most)) }
+                    let train = pool.compactMap { samples[$0.id] }
+                    print("fold \(fold): learning from \(train.count)")
                     for _ in 0..<rounds {
                         for s in train.shuffled(using: &random) { try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) }
                     }
