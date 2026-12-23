@@ -27,6 +27,10 @@ enum SilentTypeMain {
             TuneTrial.run()
             return
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_QUIT_CHECK"] != nil {
+            MainActor.assumeIsolated { QuitCheck.run() }
+            return
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -47,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `.settings` opens the main window on its Settings page.
     enum Screen { case welcome, main, settings }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { LlamaRunner.quit() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LlamaRunner.install()
@@ -335,6 +341,59 @@ enum LipEval {
             let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
             print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))
         }
+    }
+}
+
+/// Development aid: loads built-in S1-mini, cleans a sentence, then quits the way the app does, with
+/// no window (`SILENTTYPE_QUIT_CHECK=1`). `=0.5` quits half a second into a
+/// long cleanup and says whether it was still going, and `=skip`
+/// leaves the model loaded, which is how the app used to crash.
+@MainActor
+enum QuitCheck {
+    private final class Delegate: NSObject, NSApplicationDelegate {
+        let mode: String
+        /// Seconds into a long cleanup to quit. nil waits for a short one to finish.
+        let delay: Double?
+        private var finished = false
+        init(mode: String) {
+            self.mode = mode
+            delay = mode == "1" ? nil : Double(mode)
+        }
+
+        func applicationDidFinishLaunching(_ notification: Notification) {
+            LlamaRunner.install()
+            guard let cleanup = BuiltInS1Cleanup() else { print("S1-mini isn't downloaded"); exit(1) }
+            let long = Array(repeating: "um so can you send me the uh the deck before the meeting tomorrow", count: 30).joined(separator: " ")
+            let request = CleanupRequest(source: .speech, candidates: [delay != nil ? long : "um can you send me the deck"], words: [])
+            let work = Task {
+                let cleaned = (try? await cleanup.clean(request)) != nil
+                finished = true
+                return cleaned
+            }
+            Task {
+                if let delay {
+                    try? await Task.sleep(for: .seconds(delay))
+                    print(finished ? "cleanup already finished" : "still cleaning")
+                } else {
+                    print("cleaned: \(await work.value)")
+                }
+                print("quitting")
+                NSApp.terminate(nil)
+            }
+        }
+
+        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+            mode == "skip" ? .terminateNow : LlamaRunner.quit()
+        }
+    }
+
+    static func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        let app = NSApplication.shared
+        let delegate = Delegate(mode: ProcessInfo.processInfo.environment["SILENTTYPE_QUIT_CHECK"] ?? "")
+        app.delegate = delegate
+        app.setActivationPolicy(.prohibited)
+        app.run()
     }
 }
 

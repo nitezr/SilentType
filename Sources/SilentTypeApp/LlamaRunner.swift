@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import llama
 import SilentKit
 
@@ -9,13 +9,14 @@ actor LlamaRunner {
     static let shared = LlamaRunner()
 
     enum Failure: LocalizedError {
-        case load, context, tokenize, decode
+        case load, context, tokenize, decode, quitting
         var errorDescription: String? {
             switch self {
             case .load: return "Couldn't load the model file."
             case .context: return "Couldn't start the model."
             case .tokenize: return "Couldn't read the text."
             case .decode: return "The model stopped unexpectedly."
+            case .quitting: return "SilentType is quitting."
             }
         }
     }
@@ -26,6 +27,54 @@ actor LlamaRunner {
     private var lastUse = Date()
     private static var backendReady = false
 
+    /// Whether a model was ever loaded and whether the app is quitting, readable without waiting
+    /// for the actor, which may be busy generating.
+    private final class Exit: @unchecked Sendable {
+        private let lock = NSLock()
+        private var loaded = false
+        private var quitting = false
+
+        var isQuitting: Bool { lock.withLock { quitting } }
+
+        /// False when the app is quitting, so nothing should be loaded any more.
+        func allowLoad() -> Bool {
+            lock.withLock {
+                if !quitting { loaded = true }
+                return !quitting
+            }
+        }
+
+        /// Stops new loads. Returns true if there may be a model to free.
+        func begin() -> Bool {
+            lock.withLock { quitting = true; return loaded }
+        }
+    }
+
+    private nonisolated let exit = Exit()
+
+    /// The answer to `applicationShouldTerminate`. llama.cpp aborts the whole app if it exits while
+    /// a model is still loaded on the GPU, so stop any cleanup and free the model first.
+    @MainActor static func quit() -> NSApplication.TerminateReply {
+        guard shared.exit.begin() else { return .terminateNow }
+        Task.detached(priority: .userInitiated) {
+            await shared.unload()
+            allowQuit()
+        }
+        return .terminateLater
+    }
+
+    /// While it waits for this reply, AppKit runs the main run loop inside `terminate`. If that was
+    /// called from a main-actor task, no other one can start until it returns, so a task here would
+    /// wait forever. A run loop block still gets its turn.
+    private nonisolated static func allowQuit() {
+        let loop = CFRunLoopGetMain()
+        let modes = [CFRunLoopMode.commonModes.rawValue, RunLoop.Mode.modalPanel.rawValue as CFString] as CFArray
+        CFRunLoopPerformBlock(loop, modes) {
+            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        CFRunLoopWakeUp(loop)
+    }
+
     /// Hooks the runner into SilentKit's cleanup chain. Call once at launch.
     nonisolated static func install() {
         LocalLLM.shared.generate = { path, system, user, maxTokens in
@@ -34,6 +83,7 @@ actor LlamaRunner {
     }
 
     func generate(model path: URL, system: String, user: String, maxTokens: Int) throws -> String {
+        if exit.isQuitting { throw Failure.quitting }
         try load(path)
         guard let model, let context else { throw Failure.context }
         lastUse = Date()
@@ -52,6 +102,7 @@ actor LlamaRunner {
         var batch = tokens.withUnsafeMutableBufferPointer { llama_batch_get_one($0.baseAddress, Int32($0.count)) }
         if llama_decode(context, batch) != 0 { throw Failure.decode }
         for _ in 0..<maxTokens {
+            if exit.isQuitting { throw Failure.quitting }
             var next = llama_sampler_sample(sampler, context, -1)
             if llama_vocab_is_eog(vocab, next) { break }
             output.append(Self.piece(vocab, next))
@@ -65,6 +116,7 @@ actor LlamaRunner {
     private func load(_ path: URL) throws {
         if loadedPath == path.path, model != nil, context != nil { return }
         unload()
+        guard exit.allowLoad() else { throw Failure.quitting }
         if !Self.backendReady { llama_backend_init(); Self.backendReady = true }
         var mp = llama_model_default_params()
         mp.n_gpu_layers = 99
