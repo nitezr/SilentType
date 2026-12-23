@@ -12,7 +12,7 @@
 **SilentType is fast, private voice dictation for the Mac.** Hold a key, talk, let go, and the text appears at your cursor in any app. Speech is turned into text on your Mac. SilentType also includes an experiment, in Labs: Silent mode, which reads your lips so you can dictate without a sound. It still gets many words wrong, so it's off until you turn it on.
 
 <p align="center">
-  <img src="docs/assets/how-it-works.svg" alt="Hold the key, speak or mouth your words, the text is typed for you" width="100%">
+  <img src="docs/assets/how-it-works.svg" alt="Hold the key, say your words, the text is typed for you" width="100%">
 </p>
 
 ## Features
@@ -54,9 +54,9 @@ flowchart LR
     L --> P
 ```
 
-1. **Voice mode:** speech is transcribed by Parakeet, tidied, and pasted. At the same time the camera keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
-3. **Silent mode:** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
+1. **Voice:** speech is transcribed on your Mac, tidied, and pasted. If you allowed the camera and Learn my lips is on, it also keeps a 96×96 grey clip of your mouth, labelled with the transcript.
+2. **Lip learning (Labs):** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+3. **Silent mode (Labs):** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |
 |---|---|---|
