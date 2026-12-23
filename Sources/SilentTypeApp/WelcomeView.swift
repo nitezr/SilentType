@@ -142,7 +142,7 @@ private struct HelloStep: View {
             HStack(spacing: 14) {
                 StoryCard(index: 1, symbol: "waveform", title: "Talk", text: "Hold a key, speak, and the text lands at your cursor.", lit: beat == 0)
                 StoryCard(index: 2, symbol: "mouth", title: "It learns", text: "Your lips and AirPods motion are saved with each dictation, on this Mac.", lit: beat == 1)
-                StoryCard(index: 3, symbol: "speaker.slash", title: "Go silent", text: "After about 200 dictations, just mouth the words.", lit: beat == 2)
+                StoryCard(index: 3, symbol: "speaker.slash", title: "Go silent", text: "Mouth the words once its measured score is good enough for you.", lit: beat == 2)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 30)
@@ -507,15 +507,12 @@ private struct LipsStep: View {
             HStack(spacing: 16) {
                 ZStack {
                     Circle().stroke(Color.primary.opacity(0.08), lineWidth: 7)
-                    Circle().trim(from: 0, to: min(1, Double(engine.clipCount) / 200))
-                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
                     Text("\(engine.clipCount)").font(.system(size: 15, weight: .bold).monospacedDigit())
                 }
                 .frame(width: 56, height: 56)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(engine.clipCount) of about 200 dictations").font(.system(size: 14, weight: .semibold))
-                    Text("SilentType tests how well it reads you every 25 dictations after that. You decide when to go silent.")
+                    Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.system(size: 14, weight: .semibold))
+                    Text("SilentType checks how much of your lip reading it gets right every 10 dictations. How fast that improves differs from person to person, so go by the score.")
                         .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

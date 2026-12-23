@@ -95,7 +95,7 @@ struct ModelsPage: View {
                     Text("Ratings are relative, for comparing models.").foregroundStyle(.tertiary)
                 }
             } else {
-                Text("Accuracy for your lip adapter is measured as you dictate.").foregroundStyle(.secondary)
+                Text("How well your lip adapter reads you is measured as you dictate, and shown in Lip learning.").foregroundStyle(.secondary)
             }
         }
     }
@@ -132,12 +132,16 @@ struct ModelsPage: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .background(selected ? Theme.violet.opacity(0.09) : Color.clear)
-        .opacity(m.available ? 1 : 0.55)
+        .opacity(m.available || (m.kind == .lips && engine.learning.adapterInstalled) ? 1 : 0.55)
+    }
+
+    private var adapterStatus: String {
+        engine.learning.silentAccuracy.map { "In use \u{00B7} reads \(LipPercent.text($0)) of your words right" } ?? "In use"
     }
 
     @ViewBuilder private func voiceActions(_ m: ModelInfo) -> some View {
         if !m.available {
-            Text(m.kind == .lips ? "Unlocks after about 100 dictations" : "Coming soon").font(.caption).foregroundStyle(.secondary)
+            Text(m.kind != .lips ? "Coming soon" : engine.learning.adapterInstalled ? adapterStatus : "Made when you tune it in Lip learning").font(.caption).foregroundStyle(.secondary)
         } else if m.id == "auto-avsr-vsr" {
             if let p = engine.lipDownload {
                 HStack(spacing: 8) {

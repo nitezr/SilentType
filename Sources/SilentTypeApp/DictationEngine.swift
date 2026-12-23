@@ -406,7 +406,7 @@ final class DictationEngine: ObservableObject {
         phase = .listening
         MediaControl.begin(mode == .silent ? .keep : settings.mediaAction)
         if settings.playSounds { Chime.start() }
-        if settings.liveDraft && mode != .silent { startDraft() }
+        if settings.liveDraft { mode == .silent ? startLipDraft() : startDraft() }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.level = self?.audio.level ?? 0 }
         }
@@ -426,6 +426,27 @@ final class DictationEngine: ObservableObject {
                 await MainActor.run { if self?.recording == true { self?.draft = text } }
             }
         }
+    }
+
+    /// The same for Silent mode: reads your lips again about once a second while you mouth.
+    private func startLipDraft() {
+        draftTask?.cancel()
+        guard let reader else { return }
+        draftTask = Task.detached(priority: .userInitiated) { [weak self] in
+            var draft = LipDraft()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled, let crops = await self?.clip, let clip = crops.build(),
+                      let text = try? draft.update(clip, reader: reader), !Task.isCancelled else { continue }
+                await self?.showDraft(text)
+            }
+        }
+    }
+
+    private func showDraft(_ text: String) {
+        // The task may have been stopped while this waited for the main thread.
+        guard recording, !Task.isCancelled, !text.isEmpty else { return }
+        draft = text
     }
 
     private func stopDraft() {
@@ -621,24 +642,40 @@ final class DictationEngine: ObservableObject {
         // Only clips in a language the lip model reads (English for now) count.
         let readable = ClipStore.all().filter(\.readable)
         // Practice sentences are known in advance and often repeat your dictations, so they'd flatter it.
-        let pool = learning.unseen(readable).filter { $0.practice != true }
-        let clips = Array(pool.suffix(20))
-        guard clips.count >= (learning.adapterInstalled ? Learning.newClipsToCheck : 1) else { return }
+        // Silent readings are scored on their own.
+        let unseen = learning.unseen(readable)
+        var clips = Array(unseen.filter { $0.practice != true && !$0.silent }.suffix(20))
+        if clips.count < (learning.adapterInstalled ? Learning.newClipsToCheck : 1) { clips = [] }
+        var silent = Array(unseen.filter(\.silent).suffix(20))
+        if silent.count < SilentCheck.minimum { silent = [] }
+        guard !clips.isEmpty || !silent.isEmpty else { return }
         checkingLips = true
         let adapter = learning.adapterInstalled
         let total = ClipStore.count
-        Task.detached(priority: .utility) {
-            var scores: [Double] = []
-            for clip in clips {
-                guard let frames = ClipStore.frames(clip),
-                      let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
-                      let best = (try? reader.read(input))?.first?.text else { continue }
-                scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
+        let version = learning.adapterVersion
+        Task.detached(priority: .utility) { [clips, silent] in
+            /// The average score and how many clips it's from, or nil when none could be opened.
+            func score(_ clips: [LipClip]) -> (accuracy: Double, tested: Int)? {
+                var scores: [Double] = []
+                for clip in clips {
+                    guard let frames = ClipStore.frames(clip),
+                          let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount) else { continue }
+                    // A clip nothing could be read from counts as 0.
+                    let best = (try? reader.read(input))?.first?.text ?? ""
+                    scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
+                }
+                return scores.isEmpty ? nil : (scores.reduce(0, +) / Double(scores.count), scores.count)
             }
-            let accuracy = scores.isEmpty ? 0 : scores.reduce(0, +) / Double(scores.count)
+            let spoken = score(clips), quiet = score(silent)
             await MainActor.run {
                 var state = Learning.load()
-                state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: accuracy, adapter: adapter, tested: scores.count))
+                if let spoken {
+                    state.history.append(LipReadiness(date: Date(), clips: total, wordAccuracy: spoken.accuracy, adapter: adapter, tested: spoken.tested))
+                }
+                // Skip it if another model was installed meanwhile: the score isn't that model's.
+                if let quiet, state.adapterInstalled == adapter, state.adapterVersion == version {
+                    state.silentCheck = SilentCheck(date: Date(), wordAccuracy: quiet.accuracy, tested: quiet.tested)
+                }
                 Learning.save(state)
                 self.learning = state
                 self.checkingLips = false
@@ -691,7 +728,12 @@ final class DictationEngine: ObservableObject {
     /// New dictations still needed before a tuned model can be checked. 0 means it can be checked now.
     var clipsUntilCheck: Int {
         guard learning.adapterInstalled else { return 0 }
-        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true }).count)
+        return max(0, Learning.newClipsToCheck - learning.unseen(ClipStore.all().filter { $0.readable && $0.practice != true && !$0.silent }).count)
+    }
+
+    /// Silent readings still needed before Silent mode can be scored fairly. 0 means it can be now.
+    var silentReadingsUntilCheck: Int {
+        max(0, SilentCheck.minimum - learning.unseen(ClipStore.all().filter { $0.readable && $0.silent }).count)
     }
 
     func deleteLipData() {

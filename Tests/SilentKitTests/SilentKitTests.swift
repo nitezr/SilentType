@@ -469,3 +469,80 @@ final class PracticeTests: XCTestCase {
         XCTAssertTrue(kept(0.3, 0.4, 0.4, 0.4))
     }
 }
+
+final class SilentReadingTests: XCTestCase {
+    private func clip(_ i: Int, silent: Bool, practice: Bool, label: String? = nil) -> LipClip {
+        LipClip(id: UUID().uuidString, date: Date(timeIntervalSince1970: Double(i)), frameCount: 50, label: label ?? "sentence \(i)",
+                silent: silent, practice: practice ? true : nil)
+    }
+
+    func testSilentReadingsAreLearnedFromAndScoredApart() {
+        let clips = (0..<100).map { clip($0, silent: false, practice: false) }
+            + (100..<200).map { clip($0, silent: true, practice: true) }
+            + (200..<300).map { clip($0, silent: false, practice: true) }
+        let plan = TuningPlan(clips: clips)
+        XCTAssertTrue(plan.test.allSatisfy { !$0.silent && $0.practice != true })
+        XCTAssertTrue((8...45).contains(plan.silentTest.count), "about a quarter is set aside")
+        XCTAssertTrue(plan.silentTest.allSatisfy(\.silent))
+        XCTAssertTrue(plan.train.contains(where: \.silent))
+        XCTAssertTrue(Set(plan.train.map(\.id)).isDisjoint(with: (plan.test + plan.silentTest).map(\.id)))
+    }
+
+    func testASentenceSetAsideInSilenceIsNotLearnedAloud() throws {
+        var aside = clip(1, silent: true, practice: true, label: "Call me back.")
+        while !aside.heldOut { aside.id = UUID().uuidString }
+        let plan = TuningPlan(clips: [aside, clip(2, silent: false, practice: true, label: "call me back")])
+        XCTAssertEqual(plan.silentTest.count, 1)
+        XCTAssertTrue(plan.train.isEmpty)
+    }
+
+    func testAModelThatReadsSilenceWorseIsNotKept() {
+        func kept(_ general: Double, _ tuned: Double, _ previous: Double? = nil) -> Bool {
+            TuningResult(date: Date(), learnedFrom: 60, sentences: 20, general: 0.3, tuned: 0.4,
+                         silent: .init(sentences: 6, general: general, tuned: tuned, previous: previous)).kept
+        }
+        XCTAssertTrue(kept(0.2, 0.3))
+        XCTAssertTrue(kept(0.2, 0.2))
+        XCTAssertFalse(kept(0.2, 0.1))
+        XCTAssertFalse(kept(0.2, 0.3, 0.35))
+    }
+
+    func testANewModelReplacesTheSilentScore() {
+        var state = LearningState()
+        state.silentCheck = SilentCheck(date: Date(), wordAccuracy: 0.2, tested: 6)
+        _ = state.note(PersonalTraining(before: 0.3, after: 0.4, train: 60, test: 20, version: "a", silentAfter: 0.35, silentTest: 8), installed: true)
+        XCTAssertEqual(state.silentCheck?.wordAccuracy, 0.35)
+        XCTAssertEqual(state.silentCheck?.tested, 8)
+        _ = state.note(PersonalTraining(before: 0.3, after: 0.4, train: 60, test: 20, version: "b"), installed: true)
+        XCTAssertNil(state.silentCheck)
+    }
+}
+
+final class LipGuardTests: XCTestCase {
+    func testKeepsRepairsThatLookTheSameOnTheLips() {
+        XCTAssertTrue(LipGuard.supports("Send me the deck before the meeting.",
+                                        guesses: ["tend me the neck before the beeting", "send me the deck before the meeting"]))
+        XCTAssertTrue(LipGuard.supports("Push the changes to GitHub.", guesses: ["bush the chances to get hub", "push the changes to get up"]))
+        XCTAssertTrue(LipGuard.supports("Can we meet at 4 tomorrow?", guesses: ["can we beat at four tomorrow"]))
+        XCTAssertTrue(LipGuard.supports("Deploy it on Kubernetes.", guesses: ["deploy it on cooper netties"]))
+        XCTAssertTrue(LipGuard.supports("OK.", guesses: ["okay"]))
+    }
+
+    func testRefusesSentencesNobodyMouthed() {
+        let guesses = ["bush the chances to get hub", "push the changes to get up"]
+        XCTAssertFalse(LipGuard.supports("I'm sorry, but I can't help with that request.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("The quarterly report shows strong revenue growth.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("Push the changes to GitHub, then open a pull request and ask the team for a review.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("Yes.", guesses: ["can you send the invoice to the client before friday"]))
+    }
+
+    func testASavedPromptMayRewordSilentText() {
+        var request = CleanupRequest(source: .lips, candidates: ["can you send the invoice to the client before friday"], words: [])
+        XCTAssertFalse(Cleanup.sane("Kindly share billing details soon, thanks everyone.", for: request))
+        request.extra = "Make it formal"
+        XCTAssertTrue(Cleanup.sane("Kindly share billing details soon, thanks everyone.", for: request))
+        request.extra = nil
+        request.screen = ScreenSnapshot(windowTitle: "Budget 2027")
+        XCTAssertFalse(Cleanup.sane("Can you send the invoice to the client before Friday? Budget 2027", for: request))
+    }
+}

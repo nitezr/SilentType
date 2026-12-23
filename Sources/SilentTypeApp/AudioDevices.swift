@@ -126,6 +126,8 @@ enum AudioDevices {
 /// Opens SilentType when you log in, through macOS's own Login Items list.
 enum LoginItem {
     static func apply(_ on: Bool) {
+        // A development build run outside an app bundle would add a second login item.
+        guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         let service = SMAppService.mainApp
         if on, service.status != .enabled { try? service.register() }
         if !on, service.status == .enabled { try? service.unregister() }

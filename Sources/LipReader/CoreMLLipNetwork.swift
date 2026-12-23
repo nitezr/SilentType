@@ -14,6 +14,10 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
 
     private let encoder: MLModel
     private let decoder: MLModel
+    // Core ML wants one prediction at a time per model, and live words, a dictation and an accuracy
+    // check can overlap. Locking each prediction, not each clip, keeps the wait to milliseconds.
+    private let encoderLock = NSLock()
+    private let decoderLock = NSLock()
     public let tokens: TokenTable
 
     /// `folder` holds LipEncoder and LipDecoder (.mlmodelc, or .mlpackage to compile) and vocab.txt.
@@ -51,7 +55,8 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
             let dst = input.dataPointer.bindMemory(to: Float.self, capacity: clip.pixels.count)
             dst.update(from: src.baseAddress!, count: clip.pixels.count)
         }
-        let out = try encoder.prediction(from: MLDictionaryFeatureProvider(dictionary: ["frames": input]))
+        let features = try MLDictionaryFeatureProvider(dictionary: ["frames": input])
+        let out = try encoderLock.withLock { try encoder.prediction(from: features) }
         guard let memory = out.featureValue(for: "memory")?.multiArrayValue,
               let ctc = out.featureValue(for: "ctc")?.multiArrayValue else {
             throw LoadError.missing("encoder outputs")
@@ -69,8 +74,8 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
         for (row, prefix) in prefixes.enumerated() {
             for (col, id) in prefix.enumerated() { ptr[row * length + col] = Int32(id) }
         }
-        let out = try decoder.prediction(from: MLDictionaryFeatureProvider(
-            dictionary: ["tokens": tokens, "memory": memoryArray]))
+        let features = try MLDictionaryFeatureProvider(dictionary: ["tokens": tokens, "memory": memoryArray])
+        let out = try decoderLock.withLock { try decoder.prediction(from: features) }
         guard let logp = out.featureValue(for: "logp")?.multiArrayValue else { throw LoadError.missing("decoder output") }
         let vocab = logp.shape[1].intValue
         let flat = Self.floats(logp)
@@ -83,26 +88,9 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     }
 }
 
-/// Lip reading end to end: clip in, ranked readings out.
-public final class LipReader: @unchecked Sendable {
-    public let network: LipNetwork
-    public let tokens: TokenTable
-    public var options = BeamSearch.Options()
-
-    public init(network: LipNetwork, tokens: TokenTable) {
-        self.network = network
-        self.tokens = tokens
-    }
-
+extension LipReader {
     public convenience init(modelFolder: URL) throws {
         let net = try CoreMLLipNetwork(folder: modelFolder)
         self.init(network: net, tokens: net.tokens)
-    }
-
-    /// Best reading first; empty if the clip is too short or nothing could be read.
-    public func read(_ clip: MouthClip) throws -> [BeamSearch.Result] {
-        guard clip.frameCount >= 8 else { return [] }
-        let encoded = try network.encode(clip)
-        return try BeamSearch(network: network, tokens: tokens, options: options).run(encoded)
     }
 }
