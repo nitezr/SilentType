@@ -11,7 +11,8 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
     public var model: String?
     /// The language you dictate in with this prompt. nil follows the app, then your main language.
     public var language: String?
-    /// Starts a dictation with this prompt from anywhere. Press once to start, again to finish.
+    /// Starts a dictation with this prompt from anywhere. A single key (Right ⌘) works like the
+    /// dictation key, hold or tap. A combination is pressed once to start and again to finish.
     public var shortcut: KeyCombo?
 
     public init(id: String = UUID().uuidString, name: String, instruction: String, engine: CleanupEngine? = nil, model: String? = nil,
@@ -30,6 +31,9 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
         guard let engine else { return settings }
         var s = settings
         s.cleanup = engine
+        // An AI picked for one prompt may be bigger, or need loading first, so give it longer
+        // before Apple Intelligence takes over.
+        s.cleanupDeadline = max(s.cleanupDeadline, 10)
         if let m = model?.trimmingCharacters(in: .whitespaces), !m.isEmpty {
             switch engine {
             case .ollama: s.ollamaModel = m
@@ -40,6 +44,20 @@ public struct PromptPreset: Codable, Hashable, Identifiable, Sendable {
         }
         return s
     }
+
+    /// Starting points offered when you make a new prompt.
+    public static let ideas: [PromptPreset] = [
+        PromptPreset(id: "idea-chat", name: "Casual message",
+                     instruction: "Write it as a short, relaxed chat message. Keep my own words where you can."),
+        PromptPreset(id: "idea-todo", name: "To-do list",
+                     instruction: "Turn it into a to-do list, one task per line, each line starting with \u{2022} and a verb. Keep names and dates."),
+        PromptPreset(id: "idea-notes", name: "Meeting notes",
+                     instruction: "Turn it into meeting notes: the decisions first, then the next steps with who does each one. Add nothing I didn't say."),
+        PromptPreset(id: "idea-commit", name: "Commit message",
+                     instruction: "Write it as a git commit message: one short line in the imperative, then a blank line and the details if there are any."),
+        PromptPreset(id: "idea-formal", name: "More formal",
+                     instruction: "Make it polite and professional. Keep every fact and roughly the same length."),
+    ]
 
     public static let builtIn: [PromptPreset] = [
         PromptPreset(id: "grammar", name: "Fix grammar only",

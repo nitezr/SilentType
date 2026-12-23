@@ -10,9 +10,13 @@ struct ShortcutRecorder: View {
     let value: KeyCombo?
     /// Other SilentType shortcuts, by name, to check for clashes.
     let others: [String: KeyCombo?]
+    /// Also accept one key on its own (Right ⌘, Fn), to hold like the dictation key.
+    var single = false
     let set: (KeyCombo?) -> Void
 
     @State private var recording = false
+    /// A modifier key that is down with nothing else: letting go of it picks that key.
+    @State private var lone: Int?
     @State private var monitor: Any?
     @State private var message: String?
 
@@ -20,7 +24,7 @@ struct ShortcutRecorder: View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 8) {
                 Button(action: toggle) {
-                    Text(recording ? "Press keys…" : (value?.label ?? "Not set"))
+                    Text(recording ? "Press keys…" : (value?.label ?? (single ? "Set key" : "Not set")))
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .foregroundStyle(recording ? Theme.violet : (value == nil ? .secondary : .primary))
                         .frame(minWidth: 96)
@@ -31,7 +35,8 @@ struct ShortcutRecorder: View {
                             .strokeBorder(recording ? Theme.violet : Color.primary.opacity(0.12), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .help(recording ? "Press a key with ⌘, ⌥ or ⌃. Esc cancels." : "Click, then press the new shortcut")
+                .help(recording ? (single ? "Press one key like Right ⌘, or a combination like ⌥1. Esc cancels." : "Press a key with ⌘, ⌥ or ⌃. Esc cancels.")
+                      : "Click, then press the new shortcut")
                 if value != nil && !recording {
                     Button { set(nil); message = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .buttonStyle(.plain)
@@ -40,8 +45,10 @@ struct ShortcutRecorder: View {
             }
             if let message {
                 Text(message).font(.caption).foregroundStyle(.orange)
+                    .multilineTextAlignment(.trailing).frame(maxWidth: single ? 170 : 300, alignment: .trailing)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if recording {
-                Text("Esc to cancel").font(.caption).foregroundStyle(.secondary)
+                Text(single ? "One key or a combination" : "Esc to cancel").font(.caption).foregroundStyle(.secondary)
             }
         }
         .onDisappear(perform: stop)
@@ -53,8 +60,9 @@ struct ShortcutRecorder: View {
         message = nil
         recording = true
         engine.shortcutsPaused = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            handle(event)
+        lone = nil
+        monitor = NSEvent.addLocalMonitorForEvents(matching: single ? [.keyDown, .flagsChanged] : .keyDown) { event in
+            if event.type == .flagsChanged { modifier(event) } else { lone = nil; handle(event) }
             return nil
         }
     }
@@ -64,6 +72,36 @@ struct ShortcutRecorder: View {
         monitor = nil
         recording = false
         engine.shortcutsPaused = false
+    }
+
+    /// A modifier pressed and let go with no other key in between is a single key.
+    private func modifier(_ event: NSEvent) {
+        let code = Int(event.keyCode)
+        let down = event.modifierFlags.intersection([.command, .option, .shift, .control, .function])
+        if down.isEmpty {
+            let picked = lone
+            lone = nil
+            guard let picked, picked == code, let key = KeyCombo.single(picked) else { return }
+            if let why = KeyCombo.singleKeyRefusal(picked) { message = why; return }
+            accept(key)
+        } else {
+            // A second modifier means a combination is on its way.
+            lone = lone == nil && [NSEvent.ModifierFlags.command, .option, .shift, .control, .function].contains(down) ? code : nil
+        }
+    }
+
+    private func accept(_ combo: KeyCombo) {
+        if combo.isSingleKey, combo.keyCode == engine.settings.dictationKeyCode {
+            message = "\(combo.label) is already your dictation key."
+            return
+        }
+        if let who = KeyCombo.conflict(combo, others: others) {
+            message = "\(combo.label) is already used by \(who)."
+            return
+        }
+        set(combo)
+        message = nil
+        stop()
     }
 
     private func handle(_ event: NSEvent) {
@@ -76,17 +114,10 @@ struct ShortcutRecorder: View {
         if f.contains(.shift) { mods |= KeyCombo.shift }
         let isFunctionKey = (96...122).contains(Int(event.keyCode)) && f.contains(.function)
         guard mods & (KeyCombo.command | KeyCombo.option | KeyCombo.control) != 0 || isFunctionKey else {
-            message = "Add ⌘, ⌥ or ⌃ so it doesn't type a letter."
+            message = single ? "That key types a letter. Add ⌘, ⌥ or ⌃, or use a key like Right ⌘." : "Add ⌘, ⌥ or ⌃ so it doesn't type a letter."
             return
         }
-        let combo = KeyCombo(keyCode: Int(event.keyCode), modifiers: mods, key: Self.keyName(event))
-        if let who = KeyCombo.conflict(combo, others: others) {
-            message = "\(combo.label) is already used by \(who)."
-            return
-        }
-        set(combo)
-        message = nil
-        stop()
+        accept(KeyCombo(keyCode: Int(event.keyCode), modifiers: mods, key: Self.keyName(event)))
     }
 
     static func keyName(_ e: NSEvent) -> String {
@@ -181,9 +212,8 @@ struct HoldKeyRecorder: View {
             return
         }
         let key = HoldKey(keyCode: code, label: HoldKey.name(code) ?? "Key \(code)")
-        if key.keyCode == engine.settings.pasteLastShortcut?.keyCode && engine.settings.pasteLastShortcut?.modifiers == 0
-            || key.keyCode == engine.settings.rawShortcut?.keyCode && engine.settings.rawShortcut?.modifiers == 0 {
-            message = "\(key.label) is already one of your SilentType shortcuts."
+        if let who = engine.settings.namedShortcuts.first(where: { $0.value?.isSingleKey == true && $0.value?.keyCode == key.keyCode })?.key {
+            message = "\(key.label) is already SilentType's \(who) shortcut."
             refused = true
             return
         }

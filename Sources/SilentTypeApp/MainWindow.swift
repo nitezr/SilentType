@@ -16,7 +16,7 @@ struct MainWindow: View {
             case .learning: return "Lip learning"
             case .labs: return "Labs"
             case .vocabulary: return "Vocabulary"
-            case .writing: return "Writing style"
+            case .writing: return "Prompts"
             case .settings: return "Settings"
             }
         }
@@ -29,7 +29,7 @@ struct MainWindow: View {
             case .learning: return "mouth"
             case .labs: return "flask"
             case .vocabulary: return "character.book.closed"
-            case .writing: return "text.alignleft"
+            case .writing: return "wand.and.stars"
             case .settings: return "gearshape"
             }
         }
@@ -39,7 +39,7 @@ struct MainWindow: View {
             switch self {
             case .history: return nil
             case .models: return nil
-            case .writing: return "How SilentType formats and tidies what you say."
+            case .writing: return "What the AI does with your words before they're typed."
             case .vocabulary: return nil
             case .learning: return nil
             case .labs: return "Experiments that aren't reliable yet. Voice dictation doesn't depend on them."
@@ -69,7 +69,7 @@ struct MainWindow: View {
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                PrivacyBadge(cleanup: engine.settings.cleanup).padding(.horizontal, 10).padding(.bottom, 12)
+                PrivacyBadge(engines: engine.settings.cleanupEnginesInUse).padding(.horizontal, 10).padding(.bottom, 12)
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
         } detail: {
@@ -87,7 +87,7 @@ struct MainWindow: View {
                     case .learning: LearningPage(engine: engine)
                     case .labs: LabsPage(engine: engine, go: { page = $0 })
                     case .vocabulary: VocabularyView(embedded: true)
-                    case .writing: WritingPage(engine: engine)
+                    case .writing: PromptsPage(engine: engine)
                     case .settings: SettingsPage(engine: engine, go: { page = $0 })
                     }
                 }
@@ -111,14 +111,14 @@ struct MainWindow: View {
 
 /// Always visible: the promise that nothing leaves the Mac.
 struct PrivacyBadge: View {
-    let cleanup: CleanupEngine
+    /// Every AI that cleanup or a prompt is set to use.
+    let engines: Set<CleanupEngine>
 
     private var cloud: String? {
-        switch cleanup {
-        case .openAI: return Keychain.get(Keychain.openAI) != nil ? "OpenAI" : nil
-        case .anthropic: return Keychain.get(Keychain.anthropic) != nil ? "Anthropic" : nil
-        default: return nil
-        }
+        var names: [String] = []
+        if engines.contains(.openAI), Keychain.get(Keychain.openAI) != nil { names.append("OpenAI") }
+        if engines.contains(.anthropic), Keychain.get(Keychain.anthropic) != nil { names.append("Anthropic") }
+        return names.isEmpty ? nil : names.joined(separator: " and ")
     }
 
     var body: some View {
@@ -755,148 +755,6 @@ struct AccuracyChart: View {
     }
 }
 
-// MARK: - Writing style
-
-struct WritingPage: View {
-    @ObservedObject var engine: DictationEngine
-    @State private var running: [NSRunningApplication] = []
-    @State private var editing: PromptPreset?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.xl) {
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only: never stored, and never sent to cloud cleanup.")
-                Card(rows: true) {
-                    OptionRow(title: "Use screen context", help: "Password fields and private apps are always skipped.") {
-                        Toggle("", isOn: Binding(get: { engine.settings.screenContext }, set: { v in engine.update { $0.screenContext = v } }))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Spoken commands", detail: "Say these while you dictate. They work in every mode.")
-                Card {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(SpokenFormatting.commands.enumerated()), id: \.offset) { i, c in
-                            if i > 0 { Divider().padding(.vertical, 8) }
-                            HStack {
-                                Text("“\(c.say)”").font(.system(size: 13, weight: .medium))
-                                Spacer()
-                                Text(c.does).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Clean-up", detail: "What the AI does with your words before they're typed.")
-                Card(rows: true) {
-                    OptionRow(title: "Remove filler words", help: "Drops um, uh, erm and hmm, and lets the AI drop false starts. Turn off to keep every word.") {
-                        Toggle("", isOn: Binding(get: { engine.settings.removeFillers }, set: { v in engine.update { $0.removeFillers = v } }))
-                            .labelsHidden().toggleStyle(.switch)
-                    }
-                    Divider()
-                    OptionRow(title: "Default AI prompt", help: "Used in every app that doesn't have its own prompt below.") {
-                        Picker("", selection: Binding(get: { engine.settings.defaultPrompt ?? "" },
-                                                      set: { v in engine.update { $0.defaultPrompt = v.isEmpty ? nil : v } })) {
-                            Text("None").tag("")
-                            ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
-                        }.labelsHidden().frame(width: 200)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own. S1-mini only tidies, so when a prompt asks for more, Apple Intelligence runs it.")
-                    Spacer()
-                    Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
-                }
-                Card {
-                    VStack(spacing: 0) {
-                        ForEach(Array(engine.settings.prompts.enumerated()), id: \.element.id) { i, preset in
-                            if i > 0 { Divider().padding(.vertical, 8) }
-                            HStack(alignment: .top, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(preset.name).font(.system(size: 13, weight: .medium))
-                                    Text(preset.instruction).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                                    if let e = preset.engine {
-                                        Text(e.label.components(separatedBy: " (").first! + ((preset.model ?? "").isEmpty ? "" : " \u{00B7} \(preset.model!)"))
-                                            .font(.caption2.weight(.medium)).foregroundStyle(.tint)
-                                    }
-                                    if let l = preset.language, engine.settings.languages.contains(l) {
-                                        Text("In \(Languages.name(l))").font(.caption2.weight(.medium)).foregroundStyle(.tint)
-                                    }
-                                }
-                                Spacer(minLength: 12)
-                                if let c = preset.shortcut { Keycap(text: c.label).help("Press to dictate with this prompt") }
-                                Button("Edit") { editing = preset }.controlSize(.small)
-                                Button(role: .destructive) { delete(preset) } label: { Image(systemName: "trash") }
-                                    .controlSize(.small).help("Delete this prompt")
-                            }
-                        }
-                        if engine.settings.prompts.isEmpty {
-                            Text("No prompts yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-                Text("Prompts need AI cleanup (Apple Intelligence, Ollama, OpenAI or Anthropic). They're skipped in apps set to \u{201C}Exactly as said\u{201D}.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            PerAppModes(engine: engine)
-        }
-        .onAppear { running = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular } }
-        .sheet(item: $editing) { preset in
-            PromptEditor(preset: preset, settings: engine.settings, engine: engine) { saved in
-                engine.update { s in
-                    if let i = s.prompts.firstIndex(where: { $0.id == saved.id }) { s.prompts[i] = saved } else { s.prompts.append(saved) }
-                }
-            }
-        }
-    }
-
-    private func delete(_ preset: PromptPreset) {
-        engine.update { s in
-            s.prompts.removeAll { $0.id == preset.id }
-            if s.defaultPrompt == preset.id { s.defaultPrompt = nil }
-            s.appPrompts = s.appPrompts.filter { $0.value != preset.id }
-        }
-    }
-
-    private func promptBinding(_ id: String) -> Binding<String> {
-        Binding(get: { engine.settings.appPrompts[id] ?? "" },
-                set: { v in engine.update { $0.appPrompts[id] = v.isEmpty ? nil : v } })
-    }
-
-    private struct AppRow { let id: String; let name: String; let icon: NSImage? }
-
-    private var apps: [AppRow] {
-        var rows: [String: AppRow] = [:]
-        for app in running { if let id = app.bundleIdentifier { rows[id] = AppRow(id: id, name: app.localizedName ?? id, icon: app.icon) } }
-        for id in Set(engine.settings.appStyles.keys).union(engine.settings.appPrompts.keys) where rows[id] == nil {
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
-            rows[id] = AppRow(id: id, name: url?.deletingPathExtension().lastPathComponent ?? id,
-                              icon: url.map { NSWorkspace.shared.icon(forFile: $0.path) })
-        }
-        return rows.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private func styleBinding(_ id: String) -> Binding<AppStyle> {
-        Binding(get: { OutputRules.style(for: id, settings: engine.settings) },
-                set: { v in engine.update { $0.appStyles[id] = v } })
-    }
-
-    private func privateBinding(_ id: String) -> Binding<Bool> {
-        Binding(get: { engine.settings.privateApps.contains(id) },
-                set: { v in engine.update { s in
-                    if v { if !s.privateApps.contains(id) { s.privateApps.append(id) } } else { s.privateApps.removeAll { $0 == id } }
-                } })
-    }
-}
-
 // MARK: - Settings
 
 struct SettingsPage: View {
@@ -934,6 +792,18 @@ struct SettingsPage: View {
             PasteBlockedBanner()
             LanguagesSection(engine: engine)
             VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "While you talk", detail: "These work with every prompt and in every app.")
+                Card(rows: true) {
+                    OptionRow(title: "Remove filler words", help: "Drops um, uh, erm and hmm, and lets the AI drop false starts. Turn off to keep every word.") {
+                        Toggle("", isOn: binding(\.removeFillers)).labelsHidden().toggleStyle(.switch)
+                    }
+                    Divider()
+                    OptionRow(title: "Spoken commands", help: "Say \u{201C}new line\u{201D}, \u{201C}new paragraph\u{201D} or \u{201C}bullet point\u{201D} and SilentType does it instead of typing it.") {
+                        Text("Always on").font(Typo.help).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "Startup", detail: "How SilentType starts.")
                 Card(rows: true) {
                     OptionRow(title: "Open at login", help: "Starts SilentType in the menu bar when you log in, so the shortcut always works.") {
@@ -955,6 +825,11 @@ struct SettingsPage: View {
                             Divider()
                             Text(DictationKey.custom.label).tag(DictationKey.custom)
                         }.labelsHidden().frame(width: 190)
+                    }
+                    if let clash = engine.settings.prompts.first(where: engine.settings.keyClash) {
+                        Text("This key also starts \u{201C}\(clash.name)\u{201D}, which won't work until you give it another key in Prompts.")
+                            .font(Typo.help).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, Space.m)
                     }
                     if engine.settings.dictationKey == .custom {
                         Divider()
@@ -984,8 +859,8 @@ struct SettingsPage: View {
                 }
                 let promptKeys = engine.settings.prompts.filter { $0.shortcut != nil }
                 Text(promptKeys.isEmpty
-                     ? "AI prompts can have their own shortcut and language too. Set them in Writing style \u{203A} AI prompts."
-                     : "Prompt shortcuts: " + promptKeys.map { "\($0.shortcut!.label) \($0.name)" }.joined(separator: " \u{00B7} ") + ". Change them in Writing style \u{203A} AI prompts.")
+                     ? "Each prompt can have its own key too. Set them in Prompts."
+                     : "Prompt keys: " + promptKeys.map { "\($0.shortcut!.label) \($0.name)" }.joined(separator: " \u{00B7} ") + ". Change them in Prompts.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -1080,6 +955,15 @@ struct SettingsPage: View {
 
     private var privacyTab: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionTitle(title: "Screen context", detail: "Read on this Mac only: never stored, and never sent to cloud cleanup.")
+                Card(rows: true) {
+                    OptionRow(title: "Use screen context", help: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Password fields and private apps are always skipped.") {
+                        Toggle("", isOn: binding(\.screenContext)).labelsHidden().toggleStyle(.switch)
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 8) {
                 SectionTitle(title: "History", detail: "Your dictations, kept on this Mac so you can search them and fix mistakes.")
                 Card(rows: true) {
@@ -1386,198 +1270,6 @@ struct FileTranscribeSheet: View {
         panel.allowedContentTypes = [.plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         try? text.write(to: url, atomically: true, encoding: .utf8)
-    }
-}
-
-
-/// Add or change a saved AI prompt, with the AI and model it uses.
-struct PromptEditor: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var instruction: String
-    @State private var engine: CleanupEngine?
-    @State private var model: String
-    @State private var language: String?
-    @State private var shortcut: KeyCombo?
-    @State private var ollamaModels: [String] = []
-    @State private var otherModel = false
-    @State private var hasKey = false
-    private let id: String
-    private let settings: SilentKit.Settings
-    private let onSave: (PromptPreset) -> Void
-
-    private static let engines: [CleanupEngine] = [.appleIntelligence, .ollama, .openAI, .anthropic]
-
-    private var dictation: DictationEngine?
-
-    init(preset: PromptPreset, settings: SilentKit.Settings, engine dictation: DictationEngine? = nil, onSave: @escaping (PromptPreset) -> Void) {
-        self.dictation = dictation
-        _name = State(initialValue: preset.name)
-        _instruction = State(initialValue: preset.instruction)
-        _engine = State(initialValue: preset.engine)
-        _model = State(initialValue: preset.model ?? "")
-        _language = State(initialValue: preset.language.flatMap { settings.languages.contains($0) ? $0 : nil })
-        _shortcut = State(initialValue: preset.shortcut)
-        id = preset.id
-        self.settings = settings
-        self.onSave = onSave
-    }
-
-    private var defaultModel: String {
-        switch engine {
-        case .ollama: return settings.ollamaModel
-        case .openAI: return settings.openAIModel
-        case .anthropic: return settings.anthropicModel
-        default: return ""
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(name.isEmpty ? "New prompt" : "Edit prompt").font(.title3.weight(.semibold))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Name").font(.callout.weight(.medium))
-                TextField("Make it concise", text: $name).textFieldStyle(.roundedBorder)
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Instruction for the AI").font(.callout.weight(.medium))
-                TextEditor(text: $instruction)
-                    .font(.body)
-                    .frame(height: 96)
-                    .padding(6)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
-                Text("Say what to do with the dictated text, for example \u{201C}Turn it into a short bulleted list.\u{201D}")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            if let dictation, !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                TryItBox(engine: dictation, style: .standard,
-                         preset: PromptPreset(id: id, name: name, instruction: instruction, engine: engine,
-                                              model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model))
-            }
-
-            Divider()
-
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                if let dictation {
-                    GridRow {
-                        Text("Shortcut").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
-                        HStack {
-                            ShortcutRecorder(engine: dictation, name: "\u{201C}\(name)\u{201D} prompt", value: shortcut,
-                                             others: settings.namedShortcuts.filter { $0.key != "\u{201C}\(name)\u{201D} prompt" }) { shortcut = $0 }
-                            Spacer()
-                        }
-                    }
-                }
-                if settings.languages.count > 1 {
-                    GridRow {
-                        Text("Language").font(.callout.weight(.medium))
-                        Picker("", selection: $language) {
-                            Text("Same as the app").tag(String?.none)
-                            Divider()
-                            ForEach(settings.languages, id: \.self) { Text(Languages.name($0)).tag(String?.some($0)) }
-                        }
-                        .labelsHidden()
-                    }
-                }
-                GridRow {
-                    Text("AI").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
-                    Picker("", selection: $engine) {
-                        Text("Same as Cleanup setting (\(settings.cleanup.label))").tag(CleanupEngine?.none)
-                        Divider()
-                        ForEach(Self.engines, id: \.self) { Text($0.label).tag(CleanupEngine?.some($0)) }
-                    }
-                    .labelsHidden()
-                    .onChange(of: engine) { _, _ in model = ""; otherModel = false; refreshKey() }
-                }
-                if engine == .ollama {
-                    GridRow {
-                        Text("Model").font(.callout.weight(.medium))
-                        Picker("", selection: $model) {
-                            Text("Default (\(settings.ollamaModel))").tag("")
-                            ForEach(ollamaModels, id: \.self) { Text($0).tag($0) }
-                        }
-                        .labelsHidden()
-                    }
-                } else if let cloud = engine, cloud == .openAI || cloud == .anthropic {
-                    GridRow {
-                        Text("Model").font(.callout.weight(.medium))
-                        HStack {
-                            Picker("", selection: Binding(
-                                get: { otherModel ? "\u{1}other" : model },
-                                set: { v in
-                                    if v == "\u{1}other" { otherModel = true } else { otherModel = false; model = v }
-                                })) {
-                                Text("Default (\(defaultModel))").tag("")
-                                Divider()
-                                ForEach(CloudModels.list(for: cloud).filter { $0 != defaultModel }, id: \.self) { Text($0).tag($0) }
-                                Divider()
-                                Text("Other\u{2026}").tag("\u{1}other")
-                            }
-                            .labelsHidden()
-                            if otherModel {
-                                TextField("Model name", text: $model).textFieldStyle(.roundedBorder).frame(width: 170)
-                            }
-                        }
-                    }
-                    if !hasKey {
-                        GridRow {
-                            Text("API key").font(.callout.weight(.medium))
-                            HStack(spacing: 6) {
-                                Text("No \(cloud == .openAI ? "OpenAI" : "Anthropic") key yet.").foregroundStyle(.secondary)
-                                Button("Add key in Models \u{203A}") {
-                                    dismiss()
-                                    NotificationCenter.default.post(name: .openMainPage, object: MainWindow.Page.models.rawValue)
-                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                                        NotificationCenter.default.post(name: .openModelsSection, object: "cleanup")
-                                    }
-                                }
-                                .buttonStyle(.link)
-                            }
-                        }
-                    }
-                }
-            }
-            if let engine {
-                Text(engine.explanation + (engine == .openAI || engine == .anthropic ? " Keys live in Models \u{203A} AI cleanup, one per service, shared by every prompt." : ""))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            if dictation != nil {
-                Text("With a shortcut, press it once to start and again to finish: SilentType listens"
-                     + (language.map { " in \(Languages.name($0))" } ?? "")
-                     + " and runs this prompt, in any app.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    onSave(PromptPreset(id: id, name: name.trimmingCharacters(in: .whitespaces),
-                                        instruction: instruction.trimmingCharacters(in: .whitespacesAndNewlines),
-                                        engine: engine, model: model.trimmingCharacters(in: .whitespaces).isEmpty ? nil : model,
-                                        language: language, shortcut: shortcut))
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(22)
-        .frame(width: 520)
-        .task { ollamaModels = await OllamaCleanup.installedModels(settings: settings) }
-        .onAppear {
-            refreshKey()
-            if let e = engine, !model.isEmpty, !CloudModels.list(for: e).contains(model) { otherModel = true }
-        }
-    }
-
-    private func refreshKey() {
-        switch engine {
-        case .openAI: hasKey = Keychain.get(Keychain.openAI) != nil
-        case .anthropic: hasKey = Keychain.get(Keychain.anthropic) != nil
-        default: hasKey = true
-        }
     }
 }
 

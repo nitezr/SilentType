@@ -78,7 +78,8 @@ struct OverlayView: View {
             if !engine.draft.isEmpty { label = engine.draft }
             else if silent { label = "Mouth your words…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
-            else if engine.handsFree { label = "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" }
+            else if let p = engine.activePrompt { label = engine.handsFree ? "\(p.name) · tap \(engine.finishKeyLabel) to finish" : p.name }
+            else if engine.handsFree { label = "Hands-free · tap \(engine.finishKeyLabel) to finish" }
         case .typed(let text): label = engine.cleanupNote ?? text
         case .problem(let why): label = why
         default: break
@@ -86,7 +87,7 @@ struct OverlayView: View {
         return PillState(phase: engine.phase, level: engine.level, label: label, mouth: engine.mouth,
                          watchingLips: silent || engine.settings.learnLips, faceVisible: engine.faceVisible,
                          silent: silent, mode: engine.settings.inputMode, warned: engine.cleanupNote != nil,
-                         handsFree: engine.handsFree, keyLabel: engine.settings.dictationKeyLabel)
+                         handsFree: engine.handsFree, keyLabel: engine.finishKeyLabel)
     }
 }
 
