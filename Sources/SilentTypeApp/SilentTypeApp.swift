@@ -31,6 +31,17 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { LipEval.run() }
             return
         }
+        // Development aid: fetches the second lip reader the way Labs does, with no window.
+        if ProcessInfo.processInfo.environment["SILENTTYPE_SECOND_FETCH"] != nil {
+            Task.detached {
+                do {
+                    try await LipModelPackage.second.install { _ in }
+                    print("second reader installed: \(LipModelPackage.second.installed)")
+                } catch { print("second reader: \(error.localizedDescription)") }
+                exit(0)
+            }
+            dispatchMain()
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_CHECK"] != nil {
             MainActor.assumeIsolated { TuneCheck.run() }
             return
