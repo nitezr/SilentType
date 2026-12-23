@@ -64,7 +64,7 @@ public enum OutputRules {
         "com.apple.keychainaccess", "com.apple.Passwords",
     ]
 
-    /// The apps shown under Per-app modes: the user's list, or (before they edit it) the
+    /// The apps shown under Prompts › Dictation key: the user's list, or (before they edit it) the
     /// starter apps that are installed plus any app already given a style or prompt.
     public static func modeApps(settings: Settings, installed: (String) -> Bool) -> [String] {
         if let list = settings.modeApps { return list }

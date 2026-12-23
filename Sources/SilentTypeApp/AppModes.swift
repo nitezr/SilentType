@@ -2,8 +2,8 @@ import AppKit
 import SilentKit
 import SwiftUI
 
-/// Per-app modes: "Everything else" plus the apps you added, each with a style, a prompt and
-/// a private switch. Click a row to edit it and try it on your own words.
+/// What the dictation key does in each app: "All other apps" plus the apps you added, each with a
+/// tone, a prompt and a private switch. Click a row to edit it and try it on your own words.
 struct PerAppModes: View {
     @ObservedObject var engine: DictationEngine
     @State private var editing: ModeTarget?
@@ -11,8 +11,8 @@ struct PerAppModes: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionTitle(title: "Per-app modes", detail: "A writing style and an AI prompt for each app. Chat can be casual, email polished, code exact.")
-            Card {
+            SectionTitle(title: "Dictation key", detail: "What \(engine.settings.dictationKeyLabel) does in each app. Chat can be casual, email formal, code exact. Click an app to change it.")
+            Card(rows: true) {
                 VStack(spacing: 0) {
                     row(.everythingElse)
                     ForEach(apps, id: \.self) { id in
@@ -62,17 +62,22 @@ struct PerAppModes: View {
         let s = engine.settings
         switch target {
         case .everythingElse:
-            return "Standard · " + promptName(s.defaultPrompt ?? "", fallback: "No prompt")
+            return promptName(s.defaultPrompt ?? "", fallback: Self.plain)
         case .app(let id):
-            var parts = [OutputRules.style(for: id, settings: s).label, promptName(s.appPrompts[id] ?? "", fallback: "Default prompt")]
+            let style = OutputRules.style(for: id, settings: s)
+            var parts = [style.label]
+            // Apps set to Exactly as said skip the AI, so there's no prompt to name.
+            if style != .verbatim { parts.append(promptName(s.appPrompts[id] ?? s.defaultPrompt ?? "", fallback: Self.plain)) }
             if s.languages.count > 1, let l = s.appLanguages[id], s.languages.contains(l) { parts.append(Languages.name(l)) }
             if s.privateApps.contains(id) { parts.append("Private") }
             return parts.joined(separator: " · ")
         }
     }
 
+    /// What happens with no prompt: fillers, punctuation and capitals only.
+    static let plain = "Just tidy up"
+
     private func promptName(_ id: String, fallback: String) -> String {
-        if id == "none" { return "No prompt" }
         return engine.settings.prompts.first { $0.id == id }?.name ?? fallback
     }
 
@@ -99,7 +104,7 @@ enum ModeTarget: Identifiable, Hashable {
 
     var name: String {
         switch self {
-        case .everythingElse: return "Everything else"
+        case .everythingElse: return "All other apps"
         case .app(let id): return AppInfo.name(id)
         }
     }
@@ -148,19 +153,19 @@ struct AppModeSheet: View {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
                 if case .app = target {
                     GridRow {
-                        Text("Writing style").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
+                        Text("Tone").font(.callout.weight(.medium)).gridColumnAlignment(.trailing)
                         Picker("", selection: styleBinding) {
                             ForEach(AppStyle.allCases, id: \.self) { Text($0.label).tag($0) }
                         }.labelsHidden().frame(width: 220)
                     }
                 }
                 GridRow {
-                    Text("AI prompt").font(.callout.weight(.medium))
+                    Text("Prompt").font(.callout.weight(.medium))
                     Picker("", selection: promptBinding) {
-                        if case .app = target { Text("Default prompt").tag("") }
-                        Text("No prompt").tag(target == .everythingElse ? "" : "none")
+                        if case .app = target { Text("Same as all other apps").tag("") }
+                        Text(PerAppModes.plain).tag(target == .everythingElse ? "" : "none")
                         ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
-                    }.labelsHidden().frame(width: 220)
+                    }.labelsHidden().frame(width: 220).disabled(target != .everythingElse && style == .verbatim)
                 }
                 if case .app = target, engine.settings.languages.count > 1 {
                     GridRow {
@@ -180,7 +185,7 @@ struct AppModeSheet: View {
                 }
             }
             if case .app = target {
-                Text(style.instruction).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(style == .verbatim ? "No AI in this app, so its prompt is skipped. A prompt's own key still works here." : style.instruction).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
             Divider()

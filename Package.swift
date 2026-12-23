@@ -32,5 +32,6 @@ let package = Package(
         .executableTarget(name: "silenttype", dependencies: ["SilentKit"]),
         .testTarget(name: "LipReaderTests", dependencies: ["LipReader"]),
         .testTarget(name: "SilentKitTests", dependencies: ["SilentKit"]),
+        .testTarget(name: "SilentTypeAppTests", dependencies: ["SilentTypeApp", "SilentKit"]),
     ]
 )
