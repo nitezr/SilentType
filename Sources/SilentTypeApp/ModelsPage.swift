@@ -32,7 +32,9 @@ struct ModelsPage: View {
             }
 
             switch section {
-            case .voice: scoreTable(ModelCatalog.voice.filter(\.available), footer: true)
+            case .voice:
+                scoreTable(ModelCatalog.voice.filter(\.available), footer: true)
+                VoiceScoreCard(engine: engine, installed: downloads.installed).padding(.top, Space.m)
             case .lips: scoreTable(ModelCatalog.lips, footer: false)
             case .cleanup:
                 cleanupTable

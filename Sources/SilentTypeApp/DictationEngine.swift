@@ -780,6 +780,23 @@ final class DictationEngine: ObservableObject {
         return try? await speech.transcribe(samples, language: language)
     }
 
+    // MARK: Voice score
+
+    /// The model that hears `language` right now.
+    func voiceModel(for language: String) async -> String? {
+        switch await speech.route(for: language) {
+        case .model(let id): return id
+        case .apple: return "apple-speech"
+        case .unavailable: return nil
+        }
+    }
+
+    /// What a dictation would say, before AI cleanup. nil when the voice model can't listen.
+    func hearForScore(_ samples: [Float], language: String) async -> String? {
+        guard speechReady else { return nil }
+        return await VoiceScorer.heard(samples, by: speech, language: language, vocabulary: Vocabulary.load())
+    }
+
     func copyLast() {
         guard let text = last?.text else { return }
         NSPasteboard.general.clearContents()

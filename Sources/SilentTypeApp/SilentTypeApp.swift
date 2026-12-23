@@ -19,6 +19,10 @@ enum SilentTypeMain {
             Task.detached { await HearCheck.run(folder) }
             dispatchMain()
         }
+        if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_VOICE_SCORE"] {
+            Task.detached { await VoiceScoreCheck.run(folder) }
+            dispatchMain()
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_EVAL"] != nil {
             MainActor.assumeIsolated { LipEval.run() }
             return
@@ -354,6 +358,10 @@ enum PageSnapshots {
                 for page in MainWindow.Page.main + [.learning] {
                     await save(MainWindow(engine: engine, page: page), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-\(page.rawValue).png"))
                 }
+                for (name, phase) in [("ready", VoiceScoreSession.Phase.ready), ("again", .again(.different)), ("done", .done)] {
+                    let session = VoiceScoreSession(engine: engine, installed: [], showing: phase, score: VoiceScore.load())
+                    await save(VoiceScoreSheet(session: session, preview: true, close: {}), nil, dir.appendingPathComponent("\(look)-voice-score-\(name).png"))
+                }
                 await save(MenuView(engine: engine, open: { _ in }), nil, dir.appendingPathComponent("\(look)-menu.png"))
                 for step in WelcomeView.Step.allCases {
                     UserDefaults.standard.set(step.rawValue, forKey: "welcomeStep")
@@ -412,6 +420,32 @@ enum HearCheck {
             print("   words: \(biased)  (\(String(format: "%.2f", Date().timeIntervalSince(again))) s, \(words.count) words)")
             await speech.setVocabulary([])
         }
+        exit(0)
+    }
+}
+
+/// Development aid: runs the voice score on recordings of the test sentences instead of the
+/// microphone (`SILENTTYPE_VOICE_SCORE=<folder>` with 01.wav, 02.wav and so on), on every installed model.
+enum VoiceScoreCheck {
+    static func run(_ folder: String) async {
+        let settings = Settings.load()
+        let readings: [VoiceScorer.Reading] = VoiceScore.testSentences.enumerated().compactMap { i, sentence in
+            let file = URL(fileURLWithPath: folder).appendingPathComponent(String(format: "%02d.wav", i + 1))
+            return (try? AudioRecorder.load(file)).map { .init(sentence: sentence, samples: $0) }
+        }
+        let installed = await MainActor.run { VoiceDownloads().installed }
+        var models: [VoiceScore.Model] = []
+        for id in installed.sorted() {
+            let start = Date()
+            guard let m = await VoiceScorer.score(readings, model: id, language: settings.primaryLanguage, vocabulary: Vocabulary.load()) else {
+                print("\(id): not scored")
+                continue
+            }
+            models.append(m)
+            print("\(id): \(m.percent), \(m.wrong) of \(m.words) words wrong, \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+            for miss in m.misses { print("   read:  \(miss.sentence)\n   heard: \(miss.heard)") }
+        }
+        try? VoiceScore(date: Date(), sentences: readings.count, models: models).save()
         exit(0)
     }
 }
