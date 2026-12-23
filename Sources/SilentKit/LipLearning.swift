@@ -266,7 +266,7 @@ public enum Learning {
         return max(0, 1 - Double(prev[h.count]) / Double(r.count))
     }
 
-    static func words(_ s: String) -> [String] {
+    public static func words(_ s: String) -> [String] {
         s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
     }
 }
