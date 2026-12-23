@@ -20,7 +20,9 @@ public struct PracticeWriter: Sendable {
 
     /// Writes up to `count` sentences, in reading order. Returns fewer if the model is slow or fails.
     public func lines(count: Int, dictations: [String], terms: [String], practised: [String] = [],
-                      within seconds: Double = 30, progress: @Sendable (Int) async -> Void = { _ in }) async -> [PracticeLine] {
+                      within seconds: Double? = nil, progress: @Sendable (Int) async -> Void = { _ in }) async -> [PracticeLine] {
+        // About twice what Apple Intelligence needs.
+        let seconds = seconds ?? 15 + Double(count) / 2
         let deadline = Date().addingTimeInterval(seconds)
         let known = await sort(Self.unsaid(terms, dictations: dictations, practised: practised), within: min(seconds, 12))
         var seen = Set(practised.map(PracticeBuilder.key))
@@ -88,10 +90,12 @@ public struct PracticeWriter: Sendable {
     }
 
     /// The least practised words that are in none of your dictations. Names only: they start with a capital.
-    static func unsaid(_ terms: [String], dictations: [String], practised: [String]) -> [String] {
+    /// Your own name is left out, since you wouldn't talk about yourself by name.
+    static func unsaid(_ terms: [String], dictations: [String], practised: [String], owner: String = NSFullUserName()) -> [String] {
         let said = dictations.joined(separator: " ")
+        let own = Set(Learning.words(owner))
         return Array(PracticeBuilder.leastPractised(terms, practised: practised)
-            .filter { $0.first?.isUppercase == true && !PracticeBuilder.contains(said, $0) }
+            .filter { $0.first?.isUppercase == true && !PracticeBuilder.contains(said, $0) && own.isDisjoint(with: Learning.words($0)) }
             .prefix(40))
     }
 
@@ -218,7 +222,7 @@ public struct PracticeWriter: Sendable {
         throw CleanupError.unavailable("Apple Intelligence")
     }
 
-    static func askOllama(_ ollama: OllamaCleanup, _ instructions: String, _ request: String) async throws -> String {
+    private static func askOllama(_ ollama: OllamaCleanup, _ instructions: String, _ request: String) async throws -> String {
         let body: [String: Any] = ["model": ollama.model, "stream": false, "think": false, "keep_alive": "5m",
                                    "messages": [["role": "system", "content": instructions], ["role": "user", "content": request]],
                                    "options": ["temperature": 0.7, "num_predict": 200]]

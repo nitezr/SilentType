@@ -381,7 +381,7 @@ final class PracticeTests: XCTestCase {
         let terms = ["Ankita", "Jaipur", "Todoist", "Faym"]
         let known = PracticeWriter.known(in: "ankita = person\nJaipur = place\nTodoist = app\nFaym = unsure\nMaria = person", terms: terms)
         XCTAssertEqual(known, .init(people: ["Ankita"], places: ["Jaipur"], apps: ["Todoist"]))
-        XCTAssertEqual(PracticeWriter.unsaid(terms + ["vasooli"], dictations: ["Please ask Ankita."], practised: []), ["Jaipur", "Todoist", "Faym"])
+        XCTAssertEqual(PracticeWriter.unsaid(terms + ["vasooli", "Priya Shah"], dictations: ["Please ask Ankita."], practised: [], owner: "Priya Shah"), ["Jaipur", "Todoist", "Faym"])
         let requests = PracticeWriter.subjects(dictations: [], terms: terms, practised: [], known: known).map(\.request)
         XCTAssertTrue(requests[0].contains("Ankita") && requests[0].contains("Jaipur"))
         XCTAssertTrue(requests[1].contains("Todoist"))
