@@ -15,6 +15,11 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { LipEval.run() }
             return
         }
+        if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_READ_TRIAL"] {
+            if let model = ProcessInfo.processInfo.environment["SILENTTYPE_READ_JUDGE"] { ReadTrial.judge(folder: folder, model: model) }
+            else { ReadTrial.run(to: folder) }
+            return
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_CHECK"] != nil {
             MainActor.assumeIsolated { TuneCheck.run() }
             return

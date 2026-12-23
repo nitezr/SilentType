@@ -12,6 +12,10 @@ public struct BeamSearch: Sendable {
         public var lengthBonus: Float = 0.0
         public var maxTokens = 60
         public var results = 5
+        /// How you usually write. Lets your own words win when the lips fit several.
+        public var habits: WritingHabits?
+        /// Share of each next-word guess that comes from `habits` (0...1).
+        public var habitWeight: Float = 0.15
         public init() {}
     }
 
@@ -51,7 +55,8 @@ public struct BeamSearch: Sendable {
         for step in 0..<limit {
             let rows = try network.nextToken(after: live.map(\.ids), memory: encoded)
             var next: [Hypothesis] = []
-            for (h, row) in zip(live, rows) {
+            for (h, plain) in zip(live, rows) {
+                let row = options.habits?.mix(into: plain, after: h.ids.dropFirst(), weight: options.habitWeight) ?? plain
                 for token in Self.topIndices(row, count: options.candidatesPerBeam, skipping: tokens.blank) {
                     let ctc = scorer.extend(h.ctc, with: token)
                     let attention = h.attention + row[token]
