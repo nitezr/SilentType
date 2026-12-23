@@ -449,7 +449,7 @@ struct LearningPage: View {
                 ReadinessRing(accuracy: engine.learning.silentAccuracy)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.title2.bold())
-                    Text("Each time you dictate by voice, and Learn my lips is on, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
+                    Text("When you dictate by voice with Learn my lips on, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
