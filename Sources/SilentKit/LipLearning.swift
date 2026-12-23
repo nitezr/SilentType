@@ -77,6 +77,8 @@ public struct LearningState: Codable, Sendable, Equatable {
 
     public init() {}
     public var latest: LipReadiness? { history.last }
+    /// The best measure of how silent mode would do: the score on silent readings, or on spoken ones until there is one.
+    public var silentAccuracy: Double? { silentCheck?.wordAccuracy ?? latest?.wordAccuracy }
 
     /// The clips a fair check may use: ones the installed tuned model never learned from.
     /// `clips` must be oldest first and readable by the lip model.
@@ -302,8 +304,6 @@ public enum ClipStore {
 }
 
 public enum Learning {
-    /// Rough number of dictations most people need before silent mode is usable.
-    public static let typicalClipsNeeded = 150
     /// A tuned model needs this many new dictations before it can be checked fairly.
     public static let newClipsToCheck = 5
 

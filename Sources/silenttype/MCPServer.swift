@@ -142,11 +142,12 @@ struct MCPServer {
             },
             Tool(name: "lip_learning_status",
                  description: "How far SilentType has got learning the user's lips: clips recorded and the latest "
-                    + "lip-reading word accuracy.",
+                    + "lip-reading word accuracy (0 to 1), when speaking aloud and, if measured, when mouthing silently. "
+                    + "No number of clips guarantees a certain accuracy.",
                  schema: ["type": "object", "properties": [String: Any]()]) { _ in
                 let state = Learning.load()
-                return Self.json(["clips": ClipStore.count, "typicalClipsNeeded": Learning.typicalClipsNeeded,
-                             "wordAccuracy": state.latest?.wordAccuracy ?? 0, "adapterInstalled": state.adapterInstalled])
+                return Self.json(["clips": ClipStore.count, "wordAccuracy": state.latest?.wordAccuracy ?? 0,
+                             "silentWordAccuracy": state.silentCheck.map { $0.wordAccuracy as Any } ?? NSNull(), "adapterInstalled": state.adapterInstalled])
             },
             Tool(name: "recent_dictations",
                  description: "The user's recent dictations: what the speech or lip model recognised (raw) and the final "

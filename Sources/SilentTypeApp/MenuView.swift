@@ -25,7 +25,7 @@ struct MenuView: View {
 
             Card(padding: 12) {
                 HStack(spacing: 12) {
-                    ReadinessRing(clips: engine.clipCount, accuracy: nil).frame(width: 44, height: 44)
+                    ReadinessRing(accuracy: engine.learning.silentAccuracy, size: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Lip learning").font(.system(size: 12, weight: .semibold))
                         Text(learningLine).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -55,8 +55,8 @@ struct MenuView: View {
     }
 
     private var learningLine: String {
-        if let acc = engine.learning.latest?.wordAccuracy { return "\(engine.clipCount) dictations · reads you \(LipPercent.text(acc))" }
-        return "\(engine.clipCount) of about \(Learning.typicalClipsNeeded) dictations"
+        if let acc = engine.learning.silentAccuracy { return "\(engine.clipCount) dictations · reads you \(LipPercent.text(acc))" }
+        return "\(engine.clipCount) dictations · not checked yet"
     }
 
     private func row(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
