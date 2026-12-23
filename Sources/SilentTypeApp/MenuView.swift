@@ -21,19 +21,11 @@ struct MenuView: View {
                 StatusChip(text: ready ? "Ready" : "Setup", color: ready ? Theme.green : Theme.amber)
             }
 
-            Picker("", selection: Binding(get: { engine.settings.inputMode }, set: { m in engine.update { $0.inputMode = m } })) {
-                ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-
-            Card(padding: 12) {
-                HStack(spacing: 12) {
-                    ReadinessRing(accuracy: engine.learning.silentAccuracy, size: 44)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Lip learning").font(.system(size: 12, weight: .semibold))
-                        Text(learningLine).font(.system(size: 11)).foregroundStyle(.secondary)
-                    }
+            if engine.settings.silentLab {
+                Picker("", selection: Binding(get: { engine.settings.inputMode }, set: { m in engine.update { $0.inputMode = m } })) {
+                    ForEach(InputMode.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
+                .pickerStyle(.segmented).labelsHidden()
             }
 
             Divider()
@@ -137,11 +129,6 @@ struct MenuView: View {
         if !engine.speechReady { return engine.speechStatusText }
         if !Permission.allGranted { return "A permission is missing" }
         return engine.settings.keyMode.shortHint(engine.settings.dictationKeyLabel)
-    }
-
-    private var learningLine: String {
-        if let acc = engine.learning.silentAccuracy { return "\(engine.clipCount) dictations · reads you \(LipPercent.text(acc))" }
-        return "\(engine.clipCount) dictations · not checked yet"
     }
 
     /// A row that opens a list of choices, like a submenu.

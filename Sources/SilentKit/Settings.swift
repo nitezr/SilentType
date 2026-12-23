@@ -183,23 +183,19 @@ public enum KeyMode: String, Codable, CaseIterable, Sendable {
 public enum InputMode: String, Codable, CaseIterable, Sendable {
     /// Speech recognition types the text. The camera watches your lips so SilentType can learn them.
     case voice
-    /// Speak quietly or whisper: speech and lips are combined.
-    case hybrid
-    /// No sound at all: your personal lip model types the text.
+    /// No sound at all: the lip model types the text. An experiment, turned on in Labs.
     case silent
 
     public var label: String {
         switch self {
         case .voice: return "Voice"
-        case .hybrid: return "Whisper"
         case .silent: return "Silent"
         }
     }
 
     public var explanation: String {
         switch self {
-        case .voice: return "Speak normally. SilentType learns your lips in the background every time."
-        case .hybrid: return "Whisper or speak softly. Your voice and lips are read together."
+        case .voice: return "Speak, and your words are typed at your cursor."
         case .silent: return "Just move your lips. No sound needed."
         }
     }
@@ -256,7 +252,14 @@ public struct Settings: Codable, Equatable, Sendable {
     public var rawShortcut: KeyCombo?
     /// Pastes the last dictation again. nil turns it off.
     public var pasteLastShortcut: KeyCombo? = KeyCombo.pasteLastDefault
-    public var inputMode: InputMode = .voice
+    public var inputMode: InputMode = .voice {
+        // Choosing Silent, from the app or the command line, also turns the experiment on.
+        didSet { if inputMode == .silent { silentLab = true } }
+    }
+    /// The Silent mode experiment in Labs. Off, SilentType only ever types what it hears.
+    public var silentLab = false {
+        didSet { if !silentLab { inputMode = .voice } }
+    }
     /// Languages you dictate in (BCP-47, such as "en-US"). The first is your main language.
     /// English only by default; up to two. See `Languages`.
     public var languages: [String] = [Languages.english] { didSet { if languages != Languages.normalised(languages) { languages = Languages.normalised(languages) } } }
@@ -339,7 +342,9 @@ public struct Settings: Codable, Equatable, Sendable {
         keyMode = v(.keyMode, d.keyMode)
         rawShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .rawShortcut)) ?? nil
         pasteLastShortcut = c.contains(.pasteLastShortcut) ? ((try? c.decodeIfPresent(KeyCombo.self, forKey: .pasteLastShortcut)) ?? nil) : d.pasteLastShortcut
+        // "hybrid" was Whisper mode, which typed the same words as Voice. It reads as Voice now.
         inputMode = v(.inputMode, d.inputMode)
+        silentLab = v(.silentLab, d.silentLab) || inputMode == .silent
         languages = Languages.normalised(v(.languages, d.languages))
         secondLanguageShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .secondLanguageShortcut)) ?? nil
         appLanguages = v(.appLanguages, d.appLanguages)
@@ -463,9 +468,10 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard":
+        case "silentLab", "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
+            case "silentLab": silentLab = b
             case "learnLips": learnLips = b
             case "autoTune": autoTune = b
             case "airpodsMotion": airpodsMotion = b
@@ -486,7 +492,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
+    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "silentLab", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
                                       "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]

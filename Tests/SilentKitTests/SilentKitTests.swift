@@ -65,6 +65,26 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(s.keyMode, .tap)
         XCTAssertNotNil(s.set("keyMode", to: "press"))
     }
+
+    func testWhisperModeBecomesVoice() throws {
+        let s = try JSONDecoder().decode(Settings.self, from: Data(#"{"inputMode":"hybrid","learnLips":true}"#.utf8))
+        XCTAssertEqual(s.inputMode, .voice)
+        XCTAssertFalse(s.silentLab)
+        XCTAssertTrue(s.learnLips, "lip learning carries on")
+    }
+
+    func testSilentModeIsAnExperimentYouTurnOn() throws {
+        var s = Settings()
+        XCTAssertFalse(s.silentLab)
+        XCTAssertNil(s.set("inputMode", to: "silent"))
+        XCTAssertTrue(s.silentLab, "choosing Silent turns the experiment on")
+        XCTAssertNil(s.set("silentLab", to: "false"))
+        XCTAssertEqual(s.inputMode, .voice, "turning it off goes back to Voice")
+        // Someone who already used Silent keeps it.
+        let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"inputMode":"silent"}"#.utf8))
+        XCTAssertTrue(old.silentLab)
+        XCTAssertEqual(old.inputMode, .silent)
+    }
 }
 
 final class CleanupTests: XCTestCase {

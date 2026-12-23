@@ -3,7 +3,7 @@ import Foundation
 /// A record of one dictation, kept on this Mac so you (or an AI agent) can review and fix mistakes.
 public struct Dictation: Codable, Equatable, Sendable {
     public var date: Date
-    /// How it was dictated: voice, hybrid or silent.
+    /// How it was dictated: voice or silent. Older records may say hybrid (Whisper mode, since removed).
     public var mode: String
     /// What the speech or lip model recognised, before cleanup (best first).
     public var raw: [String]
