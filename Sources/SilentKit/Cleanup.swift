@@ -3,7 +3,8 @@ import Foundation
 import FoundationModels
 #endif
 
-/// What you were looking at when you dictated. Read on this Mac only, never stored or sent.
+/// What you were looking at when you dictated. Read on this Mac only, never stored or sent:
+/// cloud cleanup gets the request without it.
 public struct ScreenSnapshot: Sendable, Equatable {
     public var appName: String?
     public var bundleID: String?
@@ -67,6 +68,13 @@ public struct CleanupRequest: Sendable {
         self.screen = screen
         self.extra = extra
         self.keepFillers = keepFillers
+    }
+
+    /// The same request with nothing from your screen, for engines that leave this Mac.
+    public var withoutScreen: CleanupRequest {
+        var r = self
+        r.screen = nil
+        return r
     }
 }
 
@@ -255,6 +263,13 @@ public enum S1Mini {
     /// The installed Ollama tag for S1-mini, if any.
     public static func installed(in models: [String]) -> String? { models.first(where: matches) }
 
+    /// Whether S1-mini can do what a saved prompt asks. It only tidies: it knows prose, lists and
+    /// emails, and ignores every other instruction.
+    static func follows(_ instruction: String?) -> Bool {
+        let ask = instruction?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return ask.isEmpty || PromptPreset.builtIn.contains { ["grammar", "bullets", "email"].contains($0.id) && $0.instruction == ask }
+    }
+
     static func controlLine(_ r: CleanupRequest) -> String {
         let styling: String
         switch r.style {
@@ -388,13 +403,16 @@ public enum Cleanup {
         if settings.skipShortCleanup, request.source == .speech, original.split(whereSeparator: \.isWhitespace).count < 4 {
             return CleanupResult(text: rules(), engine: "Short, typed as said", problem: nil, fellBack: false)
         }
-        let engines = await chain(settings: settings)
+        let engines = await chain(settings: settings, prompt: request.source == .speech ? request.extra : nil)
         var failures: [String] = []
         for engine in engines {
             do {
                 let text = try await withDeadline(settings.cleanupDeadline, name: engine.name) { try await engine.clean(request) }
                 if text.isEmpty { failures.append("\(engine.name) returned nothing"); continue }
                 guard sane(text, for: request) else { failures.append("\(engine.name) changed your words too much"); continue }
+                if request.source == .speech, isS1(engine), !S1Mini.follows(request.extra) {
+                    failures.append("S1-mini tidied your words but can't follow this prompt. Pick another AI for it in Writing style")
+                }
                 return CleanupResult(text: text, engine: engine.name, problem: failures.isEmpty ? nil : failures.joined(separator: "; "), fellBack: false)
             } catch {
                 failures.append(reason(error, engine: engine.name))
@@ -441,7 +459,10 @@ public enum Cleanup {
         }
         guard r.source == .speech, let original = r.candidates.first, !original.isEmpty else { return true }
         let ratio = Double(text.count) / Double(max(original.count, 1))
-        guard ratio > 0.4 && ratio < 1.6 else { return false }
+        // A saved prompt can ask for something much shorter or longer than what was said.
+        let asked = r.extra?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let range = asked.isEmpty || asked == PromptPreset.builtIn[0].instruction ? 0.4..<1.6 : 0.1..<4.0
+        guard range.contains(ratio) else { return false }
         let said = original.lowercased()
         for extra in [r.screen?.windowTitle, r.screen?.appName] {
             if let extra, extra.count > 2, text.lowercased().contains(extra.lowercased()), !said.contains(extra.lowercased()) {
@@ -451,7 +472,20 @@ public enum Cleanup {
         return true
     }
 
-    static func chain(settings: Settings) async -> [CleanupService] {
+    static func isS1(_ engine: CleanupService) -> Bool {
+        engine is BuiltInS1Cleanup || (engine as? OllamaCleanup).map { S1Mini.matches($0.model) } == true
+    }
+
+    /// The engines to try, in order. S1-mini can't follow most prompts, so for those the others go first.
+    static func chain(settings: Settings, prompt: String? = nil) async -> [CleanupService] {
+        order(await chosen(settings: settings), prompt: prompt)
+    }
+
+    static func order(_ engines: [CleanupService], prompt: String?) -> [CleanupService] {
+        S1Mini.follows(prompt) ? engines : engines.filter { !isS1($0) } + engines.filter(isS1)
+    }
+
+    private static func chosen(settings: Settings) async -> [CleanupService] {
         let ollama = OllamaCleanup(settings: settings)
         // If the chosen engine has no key, isn't running or fails, Apple Intelligence covers on this Mac.
         let apple: [CleanupService] = AppleIntelligenceCleanup.isAvailable ? [AppleIntelligenceCleanup()] : []

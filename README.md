@@ -18,7 +18,7 @@
 ## Features
 
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
-- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
+- **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends only the recognised text and your vocabulary, never audio, video or your screen.
 - **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
@@ -67,8 +67,8 @@ flowchart LR
 | **Apple Intelligence** (default) | Cleanup | On device, built into macOS 26 |
 | **S1-mini** by Superwhisper | Cleanup (optional 484 MB download) | On device, built in via llama.cpp |
 | **Ollama** | Cleanup | On device, any model you already have installed |
-| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, text only |
-| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, text only |
+| **OpenAI** (`gpt-6-luna`) | Cleanup | Cloud, your own key, words and vocabulary only |
+| **Anthropic** (`claude-haiku-5-5`) | Cleanup | Cloud, your own key, words and vocabulary only |
 
 ## Connect an AI agent
 

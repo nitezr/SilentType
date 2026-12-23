@@ -88,6 +88,39 @@ final class SettingsTests: XCTestCase {
 }
 
 final class CleanupTests: XCTestCase {
+    private struct Fake: CleanupService {
+        let name = "Other"
+        func clean(_ request: CleanupRequest) async throws -> String { "" }
+    }
+
+    func testPromptsS1CantFollowGoToAnotherEngineFirst() throws {
+        var settings = Settings()
+        settings.ollamaModel = "s1-mini"
+        let engines: [CleanupService] = [try XCTUnwrap(OllamaCleanup(settings: settings)), Fake()]
+        let concise = try XCTUnwrap(PromptPreset.builtIn.first { $0.id == "concise" }).instruction
+        XCTAssertEqual(Cleanup.order(engines, prompt: concise).first?.name, "Other")
+        for prompt in [nil, "", PromptPreset.builtIn[0].instruction] {
+            XCTAssertTrue(Cleanup.isS1(Cleanup.order(engines, prompt: prompt)[0]))
+        }
+    }
+
+    func testPromptsMayChangeTheLength() {
+        let said = "So I was thinking that maybe we could possibly move the review to Friday because Monday is really quite busy for everyone"
+        var r = CleanupRequest(source: .speech, candidates: [said], words: [])
+        XCTAssertFalse(Cleanup.sane("Move the review to Friday.", for: r))
+        r.extra = "Make it shorter and clearer. Keep every fact and request."
+        XCTAssertTrue(Cleanup.sane("Move the review to Friday.", for: r))
+    }
+
+    func testCloudRequestsCarryNothingFromTheScreen() {
+        let screen = ScreenSnapshot(appName: "Mail", windowTitle: "Salary Review", textBefore: "Dear Priyanka", selectedText: "secret")
+        let r = CleanupRequest(source: .speech, candidates: ["hello"], words: ["Figma"], screen: screen).withoutScreen
+        let sent = CleanupPrompt.system(r) + CleanupPrompt.user(r)
+        XCTAssertTrue(sent.contains("Figma"))
+        for private_ in ["Mail", "Salary", "Priyanka", "secret"] { XCTAssertFalse(CleanupPrompt.user(r).contains(private_)) }
+        XCTAssertFalse(sent.contains("secret"))
+    }
+
     func testRulesCapitaliseAndPunctuate() {
         XCTAssertEqual(RulesCleanup.format("see you at the meeting"), "See you at the meeting.")
     }

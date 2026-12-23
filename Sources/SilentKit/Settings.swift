@@ -223,8 +223,8 @@ public enum CleanupEngine: String, Codable, CaseIterable, Sendable {
         case .appleIntelligence: return "Apple's on-device model. Built into macOS, no download."
         case .s1Mini: return "Superwhisper's tiny cleanup model, running inside SilentType. Downloads once (484 MB) when you click Download."
         case .ollama: return "Any model you have in Ollama on this Mac. SilentType only downloads one when you click Download."
-        case .openAI: return "Sends the recognised text (never audio or video) to OpenAI with your own API key."
-        case .anthropic: return "Sends the recognised text (never audio or video) to Anthropic with your own API key."
+        case .openAI: return "Sends the recognised text and your vocabulary (never audio, video or your screen) to OpenAI with your own API key."
+        case .anthropic: return "Sends the recognised text and your vocabulary (never audio, video or your screen) to Anthropic with your own API key."
         case .off: return "Types exactly what was recognised, with basic capitals and punctuation."
         }
     }

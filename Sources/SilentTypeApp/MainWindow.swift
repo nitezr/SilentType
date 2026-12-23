@@ -780,7 +780,7 @@ struct WritingPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only, never stored.")
+                SectionTitle(title: "Screen context", detail: "Reads the app, the window title and the text around your cursor when you start dictating, so names are spelled right and replies fit. Read on this Mac only: never stored, and never sent to cloud cleanup.")
                 Card(rows: true) {
                     OptionRow(title: "Use screen context", help: "Password fields and private apps are always skipped.") {
                         Toggle("", isOn: Binding(get: { engine.settings.screenContext }, set: { v in engine.update { $0.screenContext = v } }))
@@ -825,7 +825,7 @@ struct WritingPage: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline) {
-                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own.")
+                    SectionTitle(title: "AI prompts", detail: "Saved instructions for the AI, like \u{201C}Make it concise\u{201D}. Pick one as the default or per app, or give it a shortcut and a language of its own. S1-mini only tidies, so when a prompt asks for more, Apple Intelligence runs it.")
                     Spacer()
                     Button("New prompt\u{2026}") { editing = PromptPreset(name: "", instruction: "") }.fixedSize()
                 }
@@ -1218,7 +1218,7 @@ struct KeyField: View {
                     .foregroundStyle(result.ok ? Theme.green : .orange)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Stored in your Mac's Keychain. Only the recognised text is sent, never audio or video.")
+                Text("Stored in your Mac's Keychain. Only the recognised text and your vocabulary are sent, never audio, video or your screen.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
