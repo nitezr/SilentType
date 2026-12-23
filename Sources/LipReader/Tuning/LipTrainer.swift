@@ -38,6 +38,12 @@ public final class LipTrainer {
         public let frames: Int
         public let tokens: [Int]
 
+        public init(features: [Float], frames: Int, tokens: [Int]) {
+            self.features = features
+            self.frames = frames
+            self.tokens = tokens
+        }
+
         /// The same dictation with a few frames hidden, so the model can't lean on any one moment.
         public func blinking<R: RandomNumberGenerator>(using random: inout R) -> Sample {
             guard frames > 20 else { return self }
@@ -233,14 +239,21 @@ public final class LipTrainer {
         }
     }
 
+    /// Frees the working memory of every graph. The next step makes the one it needs again.
+    public func forgetGraphs() { trainGraphs = [:] }
+
     /// The memory this app is using now, in bytes, counted the way Activity Monitor does.
-    public static var memoryInUse: Int {
+    public static var memoryInUse: Int { Int(vmInfo.phys_footprint) }
+    /// The most it has used since it was opened.
+    public static var memoryPeak: Int { Int(vmInfo.ledger_phys_footprint_peak) }
+
+    private static var vmInfo: task_vm_info_data_t {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        let result = withUnsafeMutablePointer(to: &info) { pointer in
+        _ = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+        return info
     }
 
     // MARK: Graphs

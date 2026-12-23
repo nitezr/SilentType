@@ -554,24 +554,47 @@ enum TuneMemory {
         setvbuf(stdout, nil, _IOLBF, 0)
         func mark(_ what: String) {
             let used = LipTrainer.memoryInUse
-            print(String(format: "%6d MB  %@", used / 1_048_576, what))
-            if used > 7 << 30 { print("too much, stopping"); exit(1) }
+            print(String(format: "%6d MB, most %6d MB  %@", used / 1_048_576, LipTrainer.memoryPeak / 1_048_576, what))
+            if used > 5 << 30 { print("too much, stopping"); exit(1) }
         }
         do {
             guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); return }
             mark("start")
             let trainer = try LipTrainer(folder: folder)
             mark("trainer")
-            for frames in [60, 120, 180, 250, 380, 500] {
-                try autoreleasepool {
-                    let clip = MouthClip(pixels: [Float](repeating: 0.1, count: frames * MouthClip.side * MouthClip.side), frameCount: frames)
-                    let sample = try trainer.sample(clip, tokens: Array(repeating: 100, count: min(90, frames / 5)))
-                    mark("front-end \(frames)")
-                    let start = Date()
-                    for _ in 0..<3 { try trainer.learn(sample) }
-                    mark("learned \(frames) three times in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+            var network: CoreMLLipNetwork? = try CoreMLLipNetwork(folder: folder)
+            var samples: [LipTrainer.Sample] = [], inputs: [MouthClip] = []
+            for clip in ClipStore.all().filter({ $0.readable && !$0.silent }) {
+                autoreleasepool {
+                    guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                          let sample = try? trainer.sample(input, tokens: Array(repeating: 100, count: 20)) else { return }
+                    samples.append(sample)
+                    if inputs.count < 3 { inputs.append(input) }
                 }
             }
+            mark("front-end, \(samples.count) clips")
+            trainer.finishSampling()
+            mark("front-end freed")
+            for (sample, input) in zip(samples, inputs) {
+                print("  \(sample.frames) frames, difference from Core ML: \(try trainer.difference(sample, input, network!))")
+            }
+            network = nil
+            mark("compared with Core ML")
+            guard let long = samples.max(by: { $0.frames < $1.frames }) else { return }
+            for frames in [120, 250, 500, 120] {
+                let features = (0..<(frames * 512)).map { long.features[$0 % long.features.count] }
+                let sample = LipTrainer.Sample(features: features, frames: frames, tokens: Array(repeating: 100, count: min(90, frames / 5)))
+                let start = Date()
+                for _ in 0..<3 { try trainer.learn(sample) }
+                mark("learned \(frames) three times in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+            }
+            autoreleasepool { trainer.forgetGraphs() }
+            mark("graphs dropped")
+            let sizes = [128, 256, 512].map { size in samples.filter { $0.frames <= size && $0.frames > (size == 128 ? 0 : size / 2) }.count }
+            print("  clips up to 128, 256 and 512 frames: \(sizes)")
+            let start = Date()
+            for sample in samples { try trainer.learn(sample) }
+            mark("one round over \(samples.count) clips in \(Int(Date().timeIntervalSince(start))) s")
         } catch { print("failed: \(error)") }
     }
 }
