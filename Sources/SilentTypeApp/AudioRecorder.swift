@@ -80,7 +80,8 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
         guard let converter = AVAudioConverter(from: file.processingFormat, to: target),
               let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32_768) else { throw RecorderError.unreadable }
         var out: [Float] = []
-        while true {
+        // Reading past the end is an error, so stop there.
+        while file.framePosition < file.length {
             try file.read(into: input)
             if input.frameLength == 0 { break }
             let capacity = AVAudioFrameCount(Double(input.frameLength) * 16_000 / file.processingFormat.sampleRate) + 64
