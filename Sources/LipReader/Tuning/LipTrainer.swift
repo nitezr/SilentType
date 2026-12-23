@@ -51,6 +51,8 @@ public final class LipTrainer {
 
     static let maxFrames = 512
     static let maxTokens = 95
+    /// Frames the visual front-end reads at once, and how many at each end are only context.
+    private static let window = 64, windowEdge = 2
     private static let width = 768, heads = 12
     fileprivate static let featureWidth = 512
     private static let encoderLayers = 12, decoderLayers = 6
@@ -70,7 +72,7 @@ public final class LipTrainer {
     /// Frozen weights on the GPU, shared by every graph.
     private var buffers: [String: MPSGraphTensorData] = [:]
     private var trainGraphs: [String: TrainGraph] = [:]
-    private var frontGraphs: [Int: FrontGraph] = [:]
+    private var frontGraph: FrontGraph?
 
     /// The add-on being trained: `<layer>_<q|v>_<a|b>`.
     private var adapter: [String: Parameter] = [:]
@@ -120,18 +122,34 @@ public final class LipTrainer {
     /// Runs the frozen visual front-end once, so training never repeats it.
     public func sample(_ clip: MouthClip, tokens: [Int]) throws -> Sample {
         guard clip.frameCount <= Self.maxFrames, !tokens.isEmpty, tokens.count <= Self.maxTokens else { throw Problem.tooLong }
-        let padded = Self.bucket(clip.frameCount, in: [64, 128, 192, 256, 384, 512])
-        let graph = try frontGraphs[padded] ?? makeFrontGraph(frames: padded)
-        frontGraphs[padded] = graph
-        let side = MouthClip.side
-        let pixels = clip.pixels + [Float](repeating: 0, count: (padded - clip.frameCount) * side * side)
-        return try autoreleasepool {
-            var feeds = graph.weights
-            feeds[graph.input] = data(pixels, [padded, 1, side, side])
-            let out = graph.graph.run(with: queue, feeds: feeds, targetTensors: [graph.output], targetOperations: nil)
-            let all = read(out[graph.output]!, count: padded * Self.featureWidth)
-            return Sample(features: Array(all.prefix(clip.frameCount * Self.featureWidth)), frames: clip.frameCount, tokens: tokens)
+        let graph = try frontGraph ?? makeFrontGraph(frames: Self.window)
+        frontGraph = graph
+        let picture = MouthClip.side * MouthClip.side, edge = Self.windowEdge, width = Self.featureWidth
+        var features: [Float] = []
+        features.reserveCapacity(clip.frameCount * width)
+        // A frame's features depend on the two frames either side of it, so the clip is read in
+        // overlapping windows. Memory stays the same however long the clip is.
+        for start in stride(from: 0, to: clip.frameCount, by: Self.window - 2 * edge) {
+            autoreleasepool {
+                var pixels = [Float](repeating: 0, count: Self.window * picture)
+                let first = max(0, start - edge), last = min(clip.frameCount, start - edge + Self.window)
+                let offset = (first - (start - edge)) * picture
+                pixels.replaceSubrange(offset..<(offset + (last - first) * picture), with: clip.pixels[(first * picture)..<(last * picture)])
+                var feeds = graph.weights
+                feeds[graph.input] = data(pixels, [Self.window, 1, MouthClip.side, MouthClip.side])
+                let out = graph.graph.run(with: queue, feeds: feeds, targetTensors: [graph.output], targetOperations: nil)
+                let all = read(out[graph.output]!, count: Self.window * width)
+                let count = min(Self.window - 2 * edge, clip.frameCount - start)
+                features += all[(edge * width)..<((edge + count) * width)]
+            }
         }
+        return Sample(features: features, frames: clip.frameCount, tokens: tokens)
+    }
+
+    /// Frees the visual front-end once every clip has been through it.
+    public func finishSampling() {
+        frontGraph = nil
+        buffers = buffers.filter { !$0.key.hasPrefix("frontend_") }
     }
 
     /// One learning step on one dictation. Returns its loss before the step.
@@ -243,12 +261,13 @@ public final class LipTrainer {
         let input, output: MPSGraphTensor
     }
 
-    /// Lengths are rounded up to a few sizes, so only a few graphs are ever compiled.
+    /// Lengths are rounded up to a few sizes. Each size keeps its own working memory on the GPU, so
+    /// there are only three.
     private static func bucket(_ n: Int, in sizes: [Int]) -> Int { sizes.first { $0 >= n } ?? sizes.last! }
 
     private func trainGraph(for sample: Sample) throws -> TrainGraph {
-        let frames = Self.bucket(sample.frames, in: [64, 128, 192, 256, 384, 512])
-        let tokens = Self.bucket(sample.tokens.count + 1, in: [32, 64, 96])
+        let frames = Self.bucket(sample.frames, in: [128, 256, 512])
+        let tokens = Self.maxTokens + 1
         let key = "\(frames)x\(tokens)"
         if let made = trainGraphs[key] { return made }
         let made = try makeTrainGraph(frames: frames, tokens: tokens)
