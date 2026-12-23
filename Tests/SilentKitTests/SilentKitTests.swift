@@ -546,3 +546,36 @@ final class LipGuardTests: XCTestCase {
         XCTAssertFalse(Cleanup.sane("Can you send the invoice to the client before Friday? Budget 2027", for: request))
     }
 }
+
+final class LabelCheckTests: XCTestCase {
+    func testKeepsEnglish() {
+        for label in ["This is not an issue.", "To test it, open models, then AI processing.", "Send the BAAT numbers to Priya tomorrow",
+                      "Girl, they you'll see.", "Hello", "Yes please", "can we check if most of the Google Play replies are late"] {
+            XCTAssertTrue(LabelCheck.trusted(label), label)
+        }
+    }
+
+    #if canImport(NaturalLanguage)
+    func testLeavesOutOtherLanguages() {
+        for label in ["Men og vejta på trolligheter om det hele.", "Jest nowy samochód na ulicy.", "Vielen Dank für Ihre Aufmerksamkeit"] {
+            XCTAssertFalse(LabelCheck.trusted(label), label)
+        }
+    }
+    #endif
+
+    func testLeavesOutLabelsWithNoWords() {
+        XCTAssertFalse(LabelCheck.trusted(" … "))
+    }
+
+    func testFixingOneWordKeepsTheRest() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        setenv("SILENTTYPE_HOME", home.path, 1)
+        defer { unsetenv("SILENTTYPE_HOME"); try? FileManager.default.removeItem(at: home) }
+        let frames = [UInt8](repeating: 0, count: 12 * 96 * 96)
+        let clip = try XCTUnwrap(ClipStore.save(frames: frames, frameCount: 12, label: "um send pria the deck", silent: false, startsLate: true))
+        ClipStore.fix("Pria", to: "Priya", in: clip.id)
+        XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
+        ClipStore.relabel(clip.id, to: "Please send Priya the deck.")
+        XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
+    }
+}
