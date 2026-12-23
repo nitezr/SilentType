@@ -372,8 +372,20 @@ final class PracticeTests: XCTestCase {
                     "The kitchen light is broken again and nobody has called the electrician yet."]
         let subjects = PracticeWriter.subjects(dictations: said, terms: ["Palghar", "Jaipur"], practised: [])
         XCTAssertEqual(subjects[0], .init(about: said[0], dictated: true, words: ["Jaipur"]))
-        XCTAssertEqual(subjects[1], .init(about: said[1], dictated: true, words: []))
+        XCTAssertFalse(subjects[1].dictated, "everyday topics take turns with dictations")
+        XCTAssertEqual(subjects[2], .init(about: said[1], dictated: true))
         XCTAssertGreaterThan(PracticeWriter.subjects(dictations: [], terms: [], practised: []).count, 15, "enough for a set of 60 on day one")
+    }
+
+    func testOnlyWordsTheModelKnowsAreOffered() {
+        let terms = ["Ankita", "Jaipur", "Todoist", "Faym"]
+        let known = PracticeWriter.known(in: "ankita = person\nJaipur = place\nTodoist = app\nFaym = unsure\nMaria = person", terms: terms)
+        XCTAssertEqual(known, .init(people: ["Ankita"], places: ["Jaipur"], apps: ["Todoist"]))
+        XCTAssertEqual(PracticeWriter.unsaid(terms + ["vasooli"], dictations: ["Please ask Ankita."], practised: []), ["Jaipur", "Todoist", "Faym"])
+        let requests = PracticeWriter.subjects(dictations: [], terms: terms, practised: [], known: known).map(\.request)
+        XCTAssertTrue(requests[0].contains("Ankita") && requests[0].contains("Jaipur"))
+        XCTAssertTrue(requests[1].contains("Todoist"))
+        XCTAssertFalse(requests.contains { $0.contains("Faym") })
     }
 
     func testFillsTheSetAndNeverRepeatsWithinIt() {
