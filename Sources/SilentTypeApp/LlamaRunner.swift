@@ -54,13 +54,25 @@ actor LlamaRunner {
 
     /// The answer to `applicationShouldTerminate`. llama.cpp aborts the whole app if it exits while
     /// a model is still loaded on the GPU, so stop any cleanup and free the model first.
-    @MainActor static func quit(_ app: NSApplication) -> NSApplication.TerminateReply {
+    @MainActor static func quit() -> NSApplication.TerminateReply {
         guard shared.exit.begin() else { return .terminateNow }
-        Task {
+        Task.detached(priority: .userInitiated) {
             await shared.unload()
-            app.reply(toApplicationShouldTerminate: true)
+            allowQuit()
         }
         return .terminateLater
+    }
+
+    /// While it waits for this reply, AppKit runs the main run loop inside `terminate`. If that was
+    /// called from a main-actor task, no other one can start until it returns, so a task here would
+    /// wait forever. A run loop block still gets its turn.
+    private nonisolated static func allowQuit() {
+        let loop = CFRunLoopGetMain()
+        let modes = [CFRunLoopMode.commonModes.rawValue, RunLoop.Mode.modalPanel.rawValue as CFString] as CFArray
+        CFRunLoopPerformBlock(loop, modes) {
+            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        CFRunLoopWakeUp(loop)
     }
 
     /// Hooks the runner into SilentKit's cleanup chain. Call once at launch.

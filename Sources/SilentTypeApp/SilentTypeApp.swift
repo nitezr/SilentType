@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `.settings` opens the main window on its Settings page.
     enum Screen { case welcome, main, settings }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { LlamaRunner.quit(sender) }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { LlamaRunner.quit() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         LlamaRunner.install()
@@ -367,7 +367,7 @@ enum QuitCheck {
         }
 
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-            mode == "skip" ? .terminateNow : LlamaRunner.quit(sender)
+            mode == "skip" ? .terminateNow : LlamaRunner.quit()
         }
     }
 
