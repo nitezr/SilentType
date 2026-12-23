@@ -202,6 +202,40 @@ final class PromptEngineTests: XCTestCase {
     }
 }
 
+final class PromptKeyTests: XCTestCase {
+    func testSingleKeys() throws {
+        let rightCommand = try XCTUnwrap(KeyCombo.single(54))
+        XCTAssertEqual(rightCommand.label, "Right ⌘")
+        XCTAssertTrue(rightCommand.isSingleKey)
+        XCTAssertFalse(KeyCombo(keyCode: 18, modifiers: KeyCombo.option, key: "1").isSingleKey)
+        XCTAssertNil(KeyCombo.singleKeyRefusal(54))
+        XCTAssertNotNil(KeyCombo.singleKeyRefusal(55))   // Left ⌘ is in most shortcuts
+        XCTAssertNil(KeyCombo.single(0))                 // A types a letter
+    }
+
+    func testTheDictationKeyWins() {
+        var s = Settings()
+        let p = PromptPreset(name: "Email", instruction: "x", shortcut: KeyCombo.single(54))
+        s.dictationKey = .rightOption
+        XCTAssertFalse(s.keyClash(p))
+        s.dictationKey = .rightCommand
+        XCTAssertTrue(s.keyClash(p))
+    }
+
+    func testAPromptsOwnAIGetsLongerToAnswer() {
+        let s = Settings()
+        XCTAssertGreaterThan(PromptPreset(name: "x", instruction: "y", engine: .ollama).applied(to: s).cleanupDeadline, s.cleanupDeadline)
+        XCTAssertEqual(PromptPreset(name: "x", instruction: "y").applied(to: s).cleanupDeadline, s.cleanupDeadline)
+    }
+
+    func testCloudPromptsCountAsInUse() {
+        var s = Settings()
+        XCTAssertEqual(s.cleanupEnginesInUse, [.appleIntelligence])
+        s.prompts.append(PromptPreset(name: "x", instruction: "y", engine: .anthropic))
+        XCTAssertTrue(s.cleanupEnginesInUse.contains(.anthropic))
+    }
+}
+
 final class ModeAppsTests: XCTestCase {
     func testStarterStylesOnlyBeforeListIsEdited() {
         var s = Settings()

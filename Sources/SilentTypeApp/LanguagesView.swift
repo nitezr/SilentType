@@ -26,7 +26,7 @@ struct LanguagesSection: View {
                 }
             }
             if let second = engine.settings.secondLanguage {
-                Text("The dictation key uses each app's language (Writing style \u{203A} Per-app modes), otherwise \(Languages.name(engine.settings.primaryLanguage)). For \(Languages.name(second)) anywhere, set its shortcut in Shortcuts, or give an AI prompt its own language and shortcut.")
+                Text("The dictation key uses each app's language (see Prompts), otherwise \(Languages.name(engine.settings.primaryLanguage)). For \(Languages.name(second)) anywhere, set its shortcut in Shortcuts, or give a prompt its own language and key.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

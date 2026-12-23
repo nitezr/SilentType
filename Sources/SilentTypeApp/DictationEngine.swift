@@ -79,7 +79,11 @@ final class DictationEngine: ObservableObject {
         /// Started by a press-to-start, press-to-finish shortcut rather than the dictation key.
         var shortcut = false
     }
-    private var session = Session()
+    private var session = Session() { didSet { activePrompt = session.prompt } }
+    /// The prompt whose own key started this dictation, for the pill.
+    @Published private(set) var activePrompt: PromptPreset?
+    /// The key that finishes the current dictation.
+    var finishKeyLabel: String { activePrompt?.shortcut?.label ?? settings.dictationKeyLabel }
     /// The language the current (or last) dictation listens in.
     @Published private(set) var activeLanguage = Languages.english
     /// Which engine hears each of your languages, for Settings ("Parakeet Ultra", "Apple speech").
@@ -94,7 +98,7 @@ final class DictationEngine: ObservableObject {
 
     init() {
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
-        hotkey.onPress = { [weak self] in self?.keyDown() }
+        hotkey.onPress = { [weak self] id in self?.keyDown(id) }
         hotkey.onRelease = { [weak self] held in self?.keyUp(heldFor: held) }
         corrections.onLearn = { [weak self] found in self?.learnCorrection(found) }
         hotkey.onCancel = { [weak self] in self?.heldCancel() }
@@ -120,8 +124,13 @@ final class DictationEngine: ObservableObject {
         hotkey.raw = settings.rawShortcut
         var combos: [String: KeyCombo] = [:]
         if settings.secondLanguage != nil, let c = settings.secondLanguageShortcut { combos["language2"] = c }
-        for p in settings.prompts { if let c = p.shortcut { combos["prompt:" + p.id] = c } }
+        var holds: [Int64: String] = [:]
+        for p in settings.prompts {
+            guard let c = p.shortcut else { continue }
+            if c.isSingleKey { holds[Int64(c.keyCode)] = "prompt:" + p.id } else { combos["prompt:" + p.id] = c }
+        }
         hotkey.combos = combos
+        hotkey.holds = holds
     }
 
     var speechReady: Bool { speechState == .ready }
@@ -360,15 +369,20 @@ final class DictationEngine: ObservableObject {
     /// Settings › Shortcuts › Key works as: with Hold or tap (the default), hold the key while
     /// you talk and let go to finish, or tap it once to start hands-free and tap again to finish.
     /// Hold to talk always finishes on release; Tap always keeps listening until the next press.
-    private func keyDown() {
+    /// A prompt's own single key works the same way, with that prompt.
+    private func keyDown(_ id: String?) {
         if recording && handsFree {
             handsFree = false
             finish()
             return
         }
-        session = Session()
+        guard !recording else { return }
+        session = Session(prompt: id.flatMap(prompt))
         begin()
+        if !recording { session = Session() }
     }
+
+    private func prompt(_ id: String) -> PromptPreset? { settings.prompts.first { "prompt:" + $0.id == id } }
 
     /// A press-to-start, press-to-finish shortcut (no cleanup, a prompt, or your second language).
     private func shortcutToggle(_ start: Session) {
@@ -384,7 +398,7 @@ final class DictationEngine: ObservableObject {
     private func combo(_ id: String) {
         if id == "language2", let second = settings.secondLanguage {
             shortcutToggle(Session(language: second, shortcut: true))
-        } else if id.hasPrefix("prompt:"), let p = settings.prompts.first(where: { "prompt:" + $0.id == id }) {
+        } else if id.hasPrefix("prompt:"), let p = prompt(id) {
             shortcutToggle(Session(prompt: p, shortcut: true))
         } else if recording && session.shortcut {
             shortcutToggle(Session())
@@ -605,7 +619,10 @@ final class DictationEngine: ObservableObject {
             let preset = style == .verbatim ? nil : (current.prompt ?? settings.prompt(for: snapshot?.bundleID))
             let request = CleanupRequest(source: source, candidates: raw, words: vocabulary.allTerms, style: style, screen: snapshot,
                                          extra: preset?.instruction, keepFillers: !settings.removeFillers, language: language)
-            let cleaned = await Cleanup.runDetailed(request, settings: preset?.applied(to: settings) ?? settings)
+            var using = preset?.applied(to: settings) ?? settings
+            // You asked for this prompt by its key, so it runs on short dictations too.
+            if current.prompt != nil { using.skipShortCleanup = false }
+            let cleaned = await Cleanup.runDetailed(request, settings: using)
             let cleanupSeconds = Date().timeIntervalSince(cleanupStart)
             if let problem = cleaned.problem {
                 cleanupNote = cleaned.fellBack ? "Typed without cleanup · \(problem)" : "Cleaned by \(cleaned.engine) · \(problem)"

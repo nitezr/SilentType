@@ -22,8 +22,8 @@
 - **Small download, no forced models.** The app is about 19 MB to download and ships with no models. Dictation works right away with Apple's built-in speech; every other model downloads only when you click Download.
 - **Transparent models.** A Models page shows each model's speed, accuracy, download size, memory, languages and licence.
 - **Screen context.** Reads the app and the text around your cursor so names are spelled right and tone fits each app. Password fields and private apps are skipped.
-- **Per-app modes.** Pick a writing style and an AI prompt for each app: casual in chat, a polished email in Mail, exact in code.
-- **Custom AI prompts.** Saved instructions like "Make it concise", "Bullet points" or "Polished email". Use one everywhere, per app, or write your own.
+- **Fits each app.** Choose what the dictation key does in each app: casual in chat, a polished email in Mail, exact in code.
+- **Prompts with their own key and AI.** Saved instructions like "Make it concise", "Bullet points" or "Polished email", or your own. Give each one a key (hold Right ⌘ for a polished email) and the AI model that runs it: Apple Intelligence, any Ollama model, OpenAI or Anthropic.
 - **Filler words removed.** Um, uh, erm and hmm are dropped automatically. Turn it off to keep every word.
 - **Music pauses while you talk.** Spotify, Music or YouTube pause when you start and resume when you stop, or just get quieter.
 - **Your vocabulary.** Names, products and jargon, plus fixes it learns when you correct a dictation. Import and export as JSON.
