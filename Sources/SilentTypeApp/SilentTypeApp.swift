@@ -11,6 +11,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { PillSnapshots.render(to: URL(fileURLWithPath: dir)) }
             return
         }
+        if let dir = ProcessInfo.processInfo.environment["SILENTTYPE_RENDER_PAGES"] {
+            MainActor.assumeIsolated { PageSnapshots.render(to: URL(fileURLWithPath: dir)) }
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_HEAR"] {
             Task.detached { await HearCheck.run(folder) }
             dispatchMain()
@@ -333,6 +337,50 @@ enum PillSnapshots {
     }
 }
 
+
+/// Development aid: draws the main pages, the setup steps and the menu to PNGs at the smallest
+/// window size, light and dark (`SILENTTYPE_RENDER_PAGES=<folder>`), then quits. The windows sit
+/// far off screen and never take focus. Point SILENTTYPE_HOME at sample data first.
+@MainActor
+enum PageSnapshots {
+    static func render(to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task {
+            let engine = DictationEngine()
+            for (look, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                app.appearance = NSAppearance(named: name)
+                for page in MainWindow.Page.main + [.learning, .airpods] {
+                    await save(MainWindow(engine: engine, page: page), NSSize(width: 860, height: 760), dir.appendingPathComponent("\(look)-\(page.rawValue).png"))
+                }
+                await save(MenuView(engine: engine, open: { _ in }), nil, dir.appendingPathComponent("\(look)-menu.png"))
+                for step in WelcomeView.Step.allCases {
+                    UserDefaults.standard.set(step.rawValue, forKey: "welcomeStep")
+                    await save(WelcomeView(engine: engine, done: {}), NSSize(width: 760, height: 600), dir.appendingPathComponent("\(look)-setup-\(step.rawValue).png"))
+                }
+                UserDefaults.standard.removeObject(forKey: "welcomeStep")
+            }
+            exit(0)
+        }
+        app.run()
+    }
+
+    private static func save<V: View>(_ view: V, _ size: NSSize?, _ url: URL) async {
+        let host = NSHostingView(rootView: view)
+        let frame = NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size ?? host.fittingSize)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        try? await Task.sleep(for: .seconds(0.7))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+        window.close()
+    }
+}
 
 /// Development aid: transcribes every audio file in a folder (`SILENTTYPE_HEAR=<folder>`) with the
 /// chosen voice model: as heard at first, after the wrong-language check, and with your vocabulary.
