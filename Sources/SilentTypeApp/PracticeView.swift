@@ -71,17 +71,37 @@ final class PracticeSession: ObservableObject, Identifiable {
         language = engine.settings.languages.first(where: Languages.lipsRead) ?? Languages.english
     }
 
-    /// Sentences made from your dictations, saved clips and vocabulary.
-    static func make(engine: DictationEngine, count: Int) -> PracticeSession {
-        let clips = ClipStore.all()
-        let english = { (language: String?) in Languages.lipsRead(language ?? Languages.english) }
-        let history = History.recent(limit: 1000)
-        // History has the tidied wording. A clip's own label is only needed once its dictation has expired.
-        let inHistory = Set(history.compactMap(\.clipID))
-        let dictations = history.filter { english($0.language) }.map(\.text)
-            + clips.filter { $0.practice != true && $0.readable && !inHistory.contains($0.id) }.map(\.label)
-        let lines = PracticeBuilder.lines(count: count, dictations: dictations, terms: Vocabulary.load().allTerms,
-                                          practised: clips.filter { $0.practice == true }.map(\.label))
+    /// What practice is made from: your dictations, vocabulary and what you've already read.
+    private struct Material {
+        var dictations: [String]
+        var terms: [String]
+        var practised: [String]
+
+        init() {
+            let clips = ClipStore.all()
+            let english = { (language: String?) in Languages.lipsRead(language ?? Languages.english) }
+            let history = History.recent(limit: 1000)
+            // History has the tidied wording. A clip's own label is only needed once its dictation has expired.
+            let inHistory = Set(history.compactMap(\.clipID))
+            dictations = history.filter { english($0.language) }.map(\.text)
+                + clips.filter { $0.practice != true && $0.readable && !inHistory.contains($0.id) }.map(\.label)
+            terms = Vocabulary.load().allTerms
+            practised = clips.filter { $0.practice == true }.map(\.label)
+        }
+    }
+
+    /// New passages written on this Mac, as far as a model here can write them.
+    static func write(engine: DictationEngine, count: Int, progress: @escaping @MainActor (Int) -> Void) async -> [PracticeLine] {
+        guard let writer = await PracticeWriter.available(settings: engine.settings) else { return [] }
+        let m = Material()
+        return await writer.lines(count: count, dictations: m.dictations, terms: m.terms, practised: m.practised,
+                                  progress: { await progress($0) })
+    }
+
+    /// A set of `count` sentences: what was written first, then dictated and everyday ones.
+    static func make(engine: DictationEngine, count: Int, written: [PracticeLine] = []) -> PracticeSession {
+        let m = Material()
+        let lines = PracticeBuilder.lines(count: count, written: written, dictations: m.dictations, terms: m.terms, practised: m.practised)
         return PracticeSession(engine: engine, lines: lines)
     }
 
@@ -366,6 +386,9 @@ struct PracticeCard: View {
     @ObservedObject var engine: DictationEngine
     @State private var session: PracticeSession?
     @State private var count = 20
+    /// Sentences written so far while a set is being prepared.
+    @State private var written: Int?
+    @State private var writing: Task<Void, Never>?
     @State private var done = (sentences: 0, seconds: 0.0)
     @State private var allowed = false
     @AppStorage("practiceSilently") private var silently = false
@@ -376,10 +399,11 @@ struct PracticeCard: View {
         Card {
             VStack(alignment: .leading, spacing: Space.m) {
                 Text("Reading practice").font(.headline)
-                Text("Read short sentences and SilentType saves how your lips move. They're made on this Mac from your own dictations and vocabulary. It knows exactly what you said, so each one is a cleaner lesson than a normal dictation.")
+                Text("Read short messages, one sentence at a time, and SilentType saves how your lips move. They're written on this Mac, about the things you usually dictate. SilentType knows exactly what you said, so each one is a cleaner lesson than a normal dictation.")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                     PageTabs(items: [("Aloud", false), ("Silently", true)], selection: $silently)
+                        .disabled(written != nil)
                     Text(silently ? "Mouth the words with no sound. People move their lips differently in silence, so this is the best lesson for Silent mode."
                                   : "Read the way you normally talk.")
                         .font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -390,10 +414,11 @@ struct PracticeCard: View {
                 }
                 HStack(spacing: Space.s) {
                     if allowed {
-                        Button("Start practice") { session = .make(engine: engine, count: count) }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(!engine.isIdle)
+                        Button(written.map { "Writing \($0) of \(count)\u{2026}" } ?? "Start practice", action: begin)
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(!engine.isIdle || written != nil)
                         PageTabs(items: [("20 sentences", 20), ("40", 40), ("60", 60)], selection: $count)
+                            .disabled(written != nil)
                     } else {
                         Button(silently ? "Allow camera" : "Allow camera and microphone") {
                             Task {
@@ -408,11 +433,26 @@ struct PracticeCard: View {
         }
         .onAppear(perform: refresh)
         .onChange(of: silently) { refresh() }
+        .onDisappear { writing?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         // `item:`, not `isPresented:`, which can open with no session yet: an invisible, empty sheet
         // that blocks every click in the window.
         .sheet(item: $session, onDismiss: refresh) { session in
             PracticeSheet(session: session, silently: silently, close: { self.session = nil })
+        }
+    }
+
+    /// Writes a new set, then opens it.
+    private func begin() {
+        guard writing == nil else { return }
+        written = 0
+        writing = Task {
+            defer { written = nil; writing = nil }
+            let lines = await PracticeSession.write(engine: engine, count: count) { written = $0 }
+            // A dictation started in the meantime finishes first.
+            while !engine.isIdle, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            guard !Task.isCancelled else { return }
+            session = .make(engine: engine, count: count, written: lines)
         }
     }
 
