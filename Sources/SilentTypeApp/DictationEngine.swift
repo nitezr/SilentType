@@ -426,7 +426,8 @@ final class DictationEngine: ObservableObject {
                 try? await Task.sleep(nanoseconds: 900_000_000)
                 guard !Task.isCancelled else { return }
                 let samples = audio.snapshot()
-                guard samples.count > 8_000, let text = try? await speech.transcribe(samples, language: language), !Task.isCancelled else { continue }
+                guard samples.count > 8_000, let text = try? await speech.transcribe(samples, language: language),
+                      await speech.matches(text, language), !Task.isCancelled else { continue }
                 await MainActor.run { if self?.recording == true { self?.draft = text } }
             }
         }
@@ -524,7 +525,7 @@ final class DictationEngine: ObservableObject {
             var speechProblem: String?
             if mode != .silent {
                 do {
-                    let text = try await speech.transcribe(samples, language: language)
+                    let text = try await speech.hear(samples, language: language)
                     if !text.isEmpty { raw.append(text) }
                 } catch SpeechError.language(let name) {
                     speechProblem = SpeechError.language(name).localizedDescription
@@ -572,6 +573,8 @@ final class DictationEngine: ObservableObject {
             let text = style == .verbatim ? cleaned.text : SpokenFormatting.apply(vocabulary.apply(to: cleaned.text, lips: source == .lips))
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
+            // You spoke but no clear words were heard. Say so, because lips alone get more words wrong.
+            if mode != .silent && source == .lips && cleanupNote == nil { cleanupNote = "Couldn't hear you, so read your lips · \(text)" }
             let pasted = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
             if pasted {
                 show(.typed(text))
@@ -610,7 +613,7 @@ final class DictationEngine: ObservableObject {
     private func label(_ heard: String, samples: [Float], unseen: Double, language: String) async -> String {
         guard unseen > 0.25 else { return heard }
         let rest = Array(samples.dropFirst(Int(unseen * 16_000)))
-        guard let text = try? await speech.transcribe(rest, language: language) else { return "" }
+        guard let text = try? await speech.hear(rest, language: language) else { return "" }
         return settings.removeFillers ? Fillers.remove(text) : text
     }
 

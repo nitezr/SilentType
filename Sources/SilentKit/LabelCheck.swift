@@ -15,15 +15,23 @@ public enum LabelCheck {
 
     /// False when the label is clearly in a language other than English.
     public static func trusted(_ label: String) -> Bool {
-        let words = Learning.words(label)
-        guard !words.isEmpty else { return false }
-        guard words.count >= shortest else { return true }
+        !Learning.words(label).isEmpty && matches(label, language: Languages.english)
+    }
+
+    /// False when `text` is clearly in another language than the one you dictate in. `names` are
+    /// words of yours that belong to no language, such as people and products.
+    public static func matches(_ text: String, language: String, ignoring names: [String] = []) -> Bool {
+        let own = Set(names.flatMap(Learning.words))
+        let plain = own.isEmpty ? text
+            : text.split(whereSeparator: \.isWhitespace).filter { !Set(Learning.words(String($0))).isSubset(of: own) }.joined(separator: " ")
+        guard Learning.words(plain).count >= shortest else { return true }
         #if canImport(NaturalLanguage)
+        let wanted = NLLanguage(rawValue: Languages.code(language))
         let recognizer = NLLanguageRecognizer()
-        recognizer.processString(label)
-        let guesses = recognizer.languageHypotheses(withMaximum: 3)
-        guard let top = guesses.max(by: { $0.value < $1.value }), top.key != .english else { return true }
-        return top.value < 0.6 || (guesses[.english] ?? 0) > 0.15
+        recognizer.processString(plain)
+        let guesses = recognizer.languageHypotheses(withMaximum: 5)
+        guard let top = guesses.max(by: { $0.value < $1.value }), top.key != wanted else { return true }
+        return top.value < 0.6 || (guesses[wanted] ?? 0) > 0.15
         #else
         return true
         #endif
