@@ -345,22 +345,38 @@ enum LipEval {
 }
 
 /// Development aid: loads built-in S1-mini, cleans a sentence, then quits the way the app does, with
-/// no window (`SILENTTYPE_QUIT_CHECK=1`). `=busy` quits in the middle of a cleanup, and `=skip`
+/// no window (`SILENTTYPE_QUIT_CHECK=1`). `=0.5` quits half a second into a
+/// long cleanup and says whether it was still going, and `=skip`
 /// leaves the model loaded, which is how the app used to crash.
 @MainActor
 enum QuitCheck {
     private final class Delegate: NSObject, NSApplicationDelegate {
         let mode: String
-        init(mode: String) { self.mode = mode }
+        /// Seconds into a long cleanup to quit. nil waits for a short one to finish.
+        let delay: Double?
+        private var finished = false
+        init(mode: String) {
+            self.mode = mode
+            delay = mode == "1" ? nil : Double(mode)
+        }
 
         func applicationDidFinishLaunching(_ notification: Notification) {
             LlamaRunner.install()
             guard let cleanup = BuiltInS1Cleanup() else { print("S1-mini isn't downloaded"); exit(1) }
             let long = Array(repeating: "um so can you send me the uh the deck before the meeting tomorrow", count: 30).joined(separator: " ")
-            let request = CleanupRequest(source: .speech, candidates: [mode == "busy" ? long : "um can you send me the deck"], words: [])
-            let work = Task { (try? await cleanup.clean(request)) != nil }
+            let request = CleanupRequest(source: .speech, candidates: [delay != nil ? long : "um can you send me the deck"], words: [])
+            let work = Task {
+                let cleaned = (try? await cleanup.clean(request)) != nil
+                finished = true
+                return cleaned
+            }
             Task {
-                if mode == "busy" { try? await Task.sleep(for: .seconds(2)) } else { print("cleaned: \(await work.value)") }
+                if let delay {
+                    try? await Task.sleep(for: .seconds(delay))
+                    print(finished ? "cleanup already finished" : "still cleaning")
+                } else {
+                    print("cleaned: \(await work.value)")
+                }
                 print("quitting")
                 NSApp.terminate(nil)
             }
