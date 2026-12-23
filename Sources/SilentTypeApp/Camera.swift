@@ -97,7 +97,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
         queue.async { [self] in
             guard !session.isRunning else { return }
             // macOS goes back to the preset's format unless the device stays locked while it starts.
-            let locked = (try? device?.lockForConfiguration()) != nil
+            let locked = format != nil && (try? device?.lockForConfiguration()) != nil
             if locked { useFormat() }
             session.startRunning()
             if locked { device?.unlockForConfiguration() }

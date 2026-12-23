@@ -14,7 +14,7 @@ public struct MouthCrop: Sendable {
     public let openness: Float
     /// The face around the mouth, for the live picture. The lip models never see it.
     public let preview: [UInt8]?
-    /// Set when the camera's picture ends before the mouth crop does, so part of it is made up.
+    /// Set when the camera's picture ends before the mouth crop does, so part of it is missing.
     public let cutOff: CutOff?
 
     public enum CutOff: Sendable { case bottom, elsewhere }
@@ -89,6 +89,8 @@ public final class MouthTracker: @unchecked Sendable {
         }
         guard let c = center else { return nil }
 
+        // Beyond the camera's edge the crop is black. Repeating the edge there looks nicer but reads worse:
+        // with the bottom 30 rows of 90 clips missing, 28% of words right against 36% for black.
         let half = CGFloat(MouthCrop.side) / 2
         let transform = CGAffineTransform(translationX: -c.x, y: -c.y)
             .concatenating(CGAffineTransform(rotationAngle: -angle))
@@ -96,8 +98,6 @@ public final class MouthTracker: @unchecked Sendable {
             .concatenating(CGAffineTransform(translationX: half, y: half))
         let image = CIImage(cvPixelBuffer: buffer)
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
-            // Beyond the camera's edge, repeat the edge instead of showing black.
-            .clampedToExtent()
             .transformed(by: transform, highQualityDownsample: true)
 
         let whole = render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes))
@@ -136,6 +136,7 @@ public final class MouthTracker: @unchecked Sendable {
                                  side: $0.side + (target.side - $0.side) * k) } ?? target
         faceBox = box
         let scale = CGFloat(MouthCrop.side) / box.side, half = CGFloat(MouthCrop.side) / 2
+        // Beyond the camera's edge, repeat the edge instead of showing black.
         return CIImage(cvPixelBuffer: buffer)
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
             .clampedToExtent()
