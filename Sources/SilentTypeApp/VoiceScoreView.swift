@@ -354,7 +354,7 @@ struct VoiceScoreSheet: View {
     }
 }
 
-/// Every model's score, and what the best one got wrong.
+/// Every model's score, and what each one got wrong.
 private struct VoiceScoreResults: View {
     let score: VoiceScore
 
@@ -373,9 +373,9 @@ private struct VoiceScoreResults: View {
             if score.models.count > 1 {
                 Text("A difference of a few words can be chance.").font(Typo.help).foregroundStyle(.secondary)
             }
-            if let best = score.models.first, !best.misses.isEmpty {
-                Text("What \(VoiceScoreCard.name(best.id)) got wrong").font(Typo.sectionTitle)
-                ForEach(Array(best.misses.enumerated()), id: \.offset) { _, miss in
+            ForEach(score.models.filter { !$0.misses.isEmpty }) { model in
+                Text("What \(VoiceScoreCard.name(model.id)) got wrong").font(Typo.sectionTitle)
+                ForEach(Array(model.misses.enumerated()), id: \.offset) { _, miss in
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text(miss.sentence).font(Typo.body)
                         Text(miss.heard.isEmpty ? "Heard nothing" : "Heard: \(miss.heard)").font(Typo.help).foregroundStyle(.secondary)
@@ -418,7 +418,7 @@ struct VoiceScoreCard: View {
                         Divider()
                     }
                 }
-                OptionRow(title: score == nil ? "Read \(VoiceScore.testSentences.count) sentences aloud" : "Test again", help: help) {
+                OptionRow(title: score.map { "Tested \($0.date.formatted(date: .abbreviated, time: .omitted))" } ?? "Read \(VoiceScore.testSentences.count) sentences aloud", help: help) {
                     if allowed {
                         Button(score == nil ? "Start" : "Test again") { session = VoiceScoreSession(engine: engine, installed: installed) }
                             .buttonStyle(QuietButtonStyle())
@@ -442,7 +442,7 @@ struct VoiceScoreCard: View {
         guard let score else {
             return "Every voice model on this Mac is scored on the same recordings, before AI cleanup. The recordings aren't kept."
         }
-        return "Last tested \(score.date.formatted(date: .abbreviated, time: .omitted)) on \(score.sentences) sentences, before AI cleanup. A difference of a few words can be chance."
+        return "On \(score.sentences) sentences, before AI cleanup. A difference of a few words can be chance."
     }
 
     private func refresh() {
