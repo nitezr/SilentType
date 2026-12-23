@@ -326,13 +326,9 @@ final class LanguageTests: XCTestCase {
 }
 
 final class PracticeTests: XCTestCase {
-    func testLongDictationsBecomeReadableSentences() {
-        let long = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file?"
-        let parts = PracticeBuilder.sentences(long)
-        XCTAssertGreaterThanOrEqual(parts.count, 3)
-        for p in parts { XCTAssertTrue((4...16).contains(p.split(separator: " ").count), p) }
-        XCTAssertEqual(parts.last, "Can you send me the file?")
-        XCTAssertEqual(PracticeBuilder.key(parts.joined(separator: " ")), PracticeBuilder.key(long))
+    func testOnlyWholeSentencesAreTakenFromDictations() {
+        let said = "I looked at the new design this morning and it feels much better than before, but the settings page still has too much text and we should make it shorter. Can you send me the file? And then we can look at it. Maybe we could try the"
+        XCTAssertEqual(PracticeBuilder.sentences(said), ["Can you send me the file?"])
     }
 
     func testLeavesOutWhatTheLipModelCantLearn() {
@@ -342,20 +338,46 @@ final class PracticeTests: XCTestCase {
         }
     }
 
-    func testVocabularyIsCoveredAndLeastPractisedComesFirst() {
-        let terms = ["Priya", "Lipflow", "GitHub", "Parakeet", "v2.0", "Ollama"]
-        let first = PracticeBuilder.lines(count: 6, dictations: [], terms: terms)
-        XCTAssertEqual(first.count, 6)
-        let words = first.filter { $0.source == .vocabulary }.map(\.text)
-        XCTAssertEqual(words.count, 2)
-        for t in ["Priya", "Lipflow", "GitHub", "Parakeet"] { XCTAssertTrue(words.joined().contains(t), t) }
-        let next = PracticeBuilder.lines(count: 6, dictations: [], terms: terms, practised: first.map(\.text))
-        XCTAssertTrue(next.first { $0.source == .vocabulary }!.text.contains("Ollama"))
-        XCTAssertTrue(Set(next.map(\.text)).isDisjoint(with: first.map(\.text)))
+    func testVocabularyIsOnlyReadInYourOwnSentences() {
+        let said = ["Please ask Priya about the new office.", "The Parakeet model is much faster today.", "We can talk about this tomorrow morning."]
+        let terms = ["Priya", "Parakeet", "Palghar", "v2.0"]
+        let first = PracticeBuilder.lines(count: 2, dictations: said, terms: terms)
+        XCTAssertEqual(first.filter { $0.source == .dictation }.map(\.text), [said[0]])
+        let next = PracticeBuilder.lines(count: 2, dictations: said, terms: terms, practised: [said[0]])
+        XCTAssertEqual(next.filter { $0.source == .dictation }.map(\.text), [said[1]])
+        let all = PracticeBuilder.lines(count: 60, dictations: said, terms: terms)
+        XCTAssertFalse(all.contains { $0.text.contains("Palghar") }, "no made-up sentence around a word")
+    }
+
+    func testWrittenPassagesComeFirstAndInOrder() {
+        let written = ["I'm heading to Jaipur this weekend.", "Can you look after the dog?"].map { PracticeLine(text: $0, source: .written) }
+        let lines = PracticeBuilder.lines(count: 20, written: written, dictations: ["Please ask Priya about the new office."], terms: [])
+        XCTAssertEqual(Array(lines.prefix(2)), written)
+        XCTAssertEqual(lines.count, 20)
+        XCTAssertTrue(lines.dropFirst(2).allSatisfy { $0.source == .everyday })
+    }
+
+    func testWriterReadsAnswersAndSkipsBadOnes() async {
+        let good = "I\u{2019}m heading to Jaipur on Friday.  \nCan you look after the dog\nHe\u{2019}s easy to walk in the morning.\nBut he barks at every single cyclist."
+        XCTAssertEqual(PracticeWriter.sentences(in: good), ["I'm heading to Jaipur on Friday.", "Can you look after the dog.",
+                                                            "He's easy to walk in the morning.", "But he barks at every single cyclist."])
+        let once = await PracticeWriter { _, _ in good }.lines(count: 20, dictations: [], terms: [])
+        XCTAssertEqual(once.count, 4, "the same passage isn't used twice")
+        let none = await PracticeWriter { _, _ in "Sorry, I can't help." }.lines(count: 20, dictations: [], terms: [])
+        XCTAssertEqual(none, [])
+    }
+
+    func testWriterUsesWordsWhereYouSaidThem() {
+        let said = ["I'm going to Jaipur with my parents next weekend, so please move the review.",
+                    "The kitchen light is broken again and nobody has called the electrician yet."]
+        let subjects = PracticeWriter.subjects(dictations: said, terms: ["Palghar", "Jaipur"], practised: [])
+        XCTAssertEqual(subjects[0], .init(about: said[0], dictated: true, words: ["Jaipur"]))
+        XCTAssertEqual(subjects[1], .init(about: said[1], dictated: true, words: []))
+        XCTAssertGreaterThan(PracticeWriter.subjects(dictations: [], terms: [], practised: []).count, 15, "enough for a set of 60 on day one")
     }
 
     func testFillsTheSetAndNeverRepeatsWithinIt() {
-        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today"]
+        let said = ["Please review the pull request before lunch today.", "please review the pull request before lunch today."]
         let practised = PracticeBuilder.everyday + ["Please review the pull request before lunch today."]
         let lines = PracticeBuilder.lines(count: 20, dictations: said, terms: [], practised: practised)
         XCTAssertEqual(lines.count, 20)
