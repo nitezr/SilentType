@@ -90,8 +90,8 @@ public final class MouthTracker: @unchecked Sendable {
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
             .transformed(by: transform, highQualityDownsample: true)
 
-        let face = wantsFace ? render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes)) : nil
-        return MouthCrop(time: time, pixels: render(image), face: face, openness: Self.openness(lipPoints))
+        let whole = wantsFace ? render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes)) : nil
+        return MouthCrop(time: time, pixels: render(image), face: whole, openness: Self.openness(lipPoints))
     }
 
     private func render(_ image: CIImage) -> [UInt8] {
