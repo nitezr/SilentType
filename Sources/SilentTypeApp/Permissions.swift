@@ -31,7 +31,7 @@ enum Permission: String, CaseIterable, Identifiable {
     var why: String {
         switch self {
         case .microphone: return "To hear you while you dictate. Audio is turned into text on this Mac and never saved or sent."
-        case .camera: return "Optional. For lip reading, an experiment in Labs. While you dictate, SilentType keeps small grey mouth pictures on this Mac to learn from. The camera light shows when it's on."
+        case .camera: return "Optional. For Lip learning and Silent mode. While you dictate, SilentType keeps small grey mouth pictures on this Mac to learn from. The camera light shows when it's on."
         case .inputMonitoring: return "To notice when you hold the dictation key. SilentType ignores every other key."
         case .accessibility: return "To read the text around your cursor and the app you're in."
         case .paste: return "To press ⌘V for you. Turn SilentType on in System & App Protection Override, then restart SilentType."
