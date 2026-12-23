@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import QuartzCore
 import LipReader
 import Vision
 
@@ -52,6 +53,10 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
 
     /// Called on the camera queue with each new crop, or nil when no face is visible.
     var onCrop: ((MouthCrop?) -> Void)?
+    /// When the first mouth of this recording was seen, on the Mac's own clock. nil until then.
+    var firstMouth: Double? { timing.withLock { seen } }
+    private let timing = NSLock()
+    private var seen: Double?
     /// Called about 8 times a second while `checking` is on.
     var onCheck: ((CameraCheck) -> Void)?
     var checking = false
@@ -69,6 +74,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
         try queue.sync {
             if configuredID != .some(deviceID) || session.inputs.isEmpty { try configure(deviceID: deviceID) }
             tracker.reset()
+            timing.withLock { seen = nil }
         }
         // Starting the session can take most of a second; don't hold up the key or the mic for it.
         queue.async { [session] in if !session.isRunning { session.startRunning() } }
@@ -118,7 +124,10 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
             if time - lastCheck >= 0.12 { lastCheck = time; onCheck?(check(buffer)) }
             return
         }
-        onCrop?(tracker.crop(buffer, time: time))
+        let arrived = CACurrentMediaTime()
+        let crop = tracker.crop(buffer, time: time)
+        if crop != nil { timing.withLock { if seen == nil { seen = arrived } } }
+        onCrop?(crop)
     }
 
     private func check(_ buffer: CVPixelBuffer) -> CameraCheck {

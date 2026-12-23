@@ -14,8 +14,14 @@ public struct LipClip: Codable, Sendable, Identifiable {
     /// True when the clip comes from reading practice, so the label is the exact sentence shown.
     public var practice: Bool?
 
-    /// True when the lip model can learn from this clip (it reads English only for now).
-    public var readable: Bool { Languages.lipsRead(language ?? Languages.english) }
+    /// True when the label leaves out opening words, because the camera started after the microphone.
+    public var startsLate: Bool?
+
+    /// True when the lip model can learn from this clip: it's in a language the model reads (English
+    /// for now) and its label makes sense.
+    public var readable: Bool {
+        Languages.lipsRead(language ?? Languages.english) && (practice == true || LabelCheck.trusted(label))
+    }
 
     /// Set aside for scoring: the same quarter of real dictations and silent readings every time,
     /// picked by id. Sentences read aloud in practice are only for learning.
@@ -226,11 +232,12 @@ public enum ClipStore {
     public static let frameRange = 12...(25 * 20)
 
     @discardableResult
-    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false) -> LipClip? {
+    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false, startsLate: Bool = false) -> LipClip? {
         let side = LipClip.side
         guard frameRange.contains(frameCount), frames.count == frameCount * side * side,
               !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
         var clip = LipClip(id: UUID().uuidString, date: Date(), frameCount: frameCount, label: label, silent: silent, language: language, practice: practice ? true : nil)
+        if startsLate { clip.startsLate = true }
         if silent && practice {
             // Sessions are short, so set aside exactly every fourth reading rather than leave it to chance.
             let aside = all().filter { $0.silent && $0.practice == true }.count % 4 == 3
@@ -251,8 +258,18 @@ public enum ClipStore {
     }
 
     public static func relabel(_ id: String, to label: String) {
-        guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
+        // The full sentence has words this clip's video doesn't show.
+        guard var clip = Store.load(LipClip.self, from: labelURL(id)), clip.startsLate != true else { return }
         clip.label = label
+        try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
+    }
+
+    /// Fixes one word in the label and leaves the rest as it was said.
+    public static func fix(_ from: String, to: String, in id: String) {
+        guard var clip = Store.load(LipClip.self, from: labelURL(id)) else { return }
+        clip.label = clip.label.replacingOccurrences(of: "\\b\(NSRegularExpression.escapedPattern(for: from))\\b",
+                                                     with: NSRegularExpression.escapedTemplate(for: to),
+                                                     options: [.regularExpression, .caseInsensitive])
         try? Store.encoder.encode(clip).write(to: labelURL(id), options: .atomic)
     }
 

@@ -407,7 +407,9 @@ final class DictationEngine: ObservableObject {
         startedAt = Date()
         phase = .listening
         MediaControl.begin(mode == .silent ? .keep : settings.mediaAction)
-        if settings.playSounds { Chime.start() }
+        // The camera takes a moment to start. In Silent mode the sound waits for it, so you don't
+        // mouth your first words before it can see them.
+        if settings.playSounds && mode != .silent { Chime.start() }
         if settings.liveDraft { mode == .silent ? startLipDraft() : startDraft() }
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.level = self?.audio.level ?? 0 }
@@ -490,6 +492,8 @@ final class DictationEngine: ObservableObject {
         let motion = headMotion.stop()
         let mode = settings.inputMode
         let samples = mode == .silent ? [] : audio.stop()
+        // How much you'd said before the camera first saw your mouth.
+        let unseen = max(0, (camera.firstMouth ?? 0) - (audio.firstSound ?? .infinity))
         guard Date().timeIntervalSince(startedAt) >= 0.35 else { phase = .idle; return }
 
         let crops = clip
@@ -569,15 +573,22 @@ final class DictationEngine: ObservableObject {
             lastEngine = cleaned.engine
             guard !text.isEmpty else { show(.problem("Nothing to type.")); return }
             let pasted = pasteResult(Typer.type(text, keepOnClipboard: settings.keepOnClipboard))
+            if pasted {
+                show(.typed(text))
+                if style != .verbatim { corrections.watch(pasted: text, settings: settings) }
+            }
             UsageStats.record(text: text, seconds: spoken)
             stats = UsageStats.load()
 
             // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
             var clipID: String?
             if let stored, faceShare > 0.6, source == .speech {
-                clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
-                                        label: RulesCleanup.format(raw[0], style: .verbatim), silent: false,
-                                        language: language)?.id
+                let label = await self.label(raw[0], samples: samples, unseen: unseen, language: language)
+                if !lipsRead || LabelCheck.trusted(label) {
+                    clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
+                                            label: RulesCleanup.format(label, style: .verbatim), silent: false,
+                                            language: language, startsLate: label != raw[0])?.id
+                }
                 if let clipID { ClipStore.saveMotion(motion, for: clipID) }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
@@ -591,11 +602,16 @@ final class DictationEngine: ObservableObject {
             record.language = language
             last = record
             if settings.saveHistory { History.append(record, days: settings.historyDays) }
-            if pasted {
-                show(.typed(text))
-                if style != .verbatim { corrections.watch(pasted: text, settings: settings) }
-            }
         }
+    }
+
+    /// The words the camera actually saw you say. When it started after the microphone, the opening
+    /// words aren't in the video, so what follows them is heard again on its own.
+    private func label(_ heard: String, samples: [Float], unseen: Double, language: String) async -> String {
+        guard unseen > 0.25 else { return heard }
+        let rest = Array(samples.dropFirst(Int(unseen * 16_000)))
+        guard let text = try? await speech.transcribe(rest, language: language) else { return "" }
+        return settings.removeFillers ? Fillers.remove(text) : text
     }
 
     /// Runs text through the same cleanup as a dictation, for the Try it boxes. Types nothing.
@@ -623,7 +639,7 @@ final class DictationEngine: ObservableObject {
         record.text = found.corrected
         last = record
         History.correct(date: record.date, to: found.corrected)
-        if let id = record.clipID { ClipStore.relabel(id, to: found.corrected) }
+        if let id = record.clipID { ClipStore.fix(found.from, to: found.to, in: id) }
     }
 
     func correctLast(to text: String) {
@@ -889,6 +905,7 @@ final class DictationEngine: ObservableObject {
         framesSeen += 1
         faceVisible = crop != nil
         guard let crop else { return }
+        if clip.crops.isEmpty && settings.playSounds && settings.inputMode == .silent { Chime.start() }
         clip.add(crop)
         mouth = Self.image(crop)
     }
