@@ -23,6 +23,10 @@ enum SilentTypeMain {
             Task.detached { await TuneNow.run() }
             dispatchMain()
         }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_MEMORY"] != nil {
+            TuneMemory.run()
+            return
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_TRIAL"] != nil {
             TuneTrial.run()
             return
@@ -541,5 +545,33 @@ enum TuneNow {
             print("failed: \(error)")
             exit(1)
         }
+    }
+}
+
+/// Development aid: how much memory learning takes for each clip length (`SILENTTYPE_TUNE_MEMORY=1`).
+enum TuneMemory {
+    static func run() {
+        setvbuf(stdout, nil, _IOLBF, 0)
+        func mark(_ what: String) {
+            let used = LipTrainer.memoryInUse
+            print(String(format: "%6d MB  %@", used / 1_048_576, what))
+            if used > 7 << 30 { print("too much, stopping"); exit(1) }
+        }
+        do {
+            guard let folder = DictationEngine.lipModelFolder() else { print("no lip model"); return }
+            mark("start")
+            let trainer = try LipTrainer(folder: folder)
+            mark("trainer")
+            for frames in [60, 120, 180, 250, 380, 500] {
+                try autoreleasepool {
+                    let clip = MouthClip(pixels: [Float](repeating: 0.1, count: frames * MouthClip.side * MouthClip.side), frameCount: frames)
+                    let sample = try trainer.sample(clip, tokens: Array(repeating: 100, count: min(90, frames / 5)))
+                    mark("front-end \(frames)")
+                    let start = Date()
+                    for _ in 0..<3 { try trainer.learn(sample) }
+                    mark("learned \(frames) three times in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
+                }
+            }
+        } catch { print("failed: \(error)") }
     }
 }
