@@ -77,7 +77,7 @@ struct OverlayView: View {
         switch engine.phase {
         case .listening:
             if !engine.draft.isEmpty { label = engine.draft }
-            else if silent { label = engine.cutOff?.advice ?? "Mouth your words…" }
+            else if silent { label = engine.cutOff?.shortAdvice ?? "Mouth your words…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if let p = engine.activePrompt { label = engine.handsFree ? "\(p.name) · tap \(engine.finishKeyLabel) to finish" : p.name }
             else if engine.handsFree { label = "Hands-free · tap \(engine.finishKeyLabel) to finish" }
@@ -115,6 +115,14 @@ struct PillState {
 }
 
 extension MouthCrop.CutOff {
+    /// Fits on the pill's one line.
+    var shortAdvice: String {
+        switch self {
+        case .bottom: return "Tilt the screen towards you a little"
+        case .elsewhere: return "Move to the middle of the picture"
+        }
+    }
+
     var advice: String {
         switch self {
         case .bottom: return "Your chin is out of the picture. Tilt the screen towards you a little."
