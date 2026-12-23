@@ -466,7 +466,7 @@ enum TuneTrial {
                 let reader = LipReader(network: network, tokens: network.tokens)
                 reader.options.maxTokens = tokenLimit
                 return Dictionary(uniqueKeysWithValues: test.compactMap { c in
-                    inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) }
+                    autoreleasepool { inputs[c.id].map { (c.id, Learning.wordAccuracy(reference: c.label, hypothesis: (try? reader.read($0))?.first?.text ?? "")) } }
                 })
             }
             // `later` leaves out what the model tuned on 19 December learned from.
@@ -498,8 +498,8 @@ enum TuneTrial {
                 let most = Int(values["clips"] ?? 0), withPractice = values["practice"] != 0
                 for c in clips + (withPractice ? practice : []) {
                     guard let frames = ClipStore.frames(c), let tokens = pieces.encode(c.label) else { continue }
-                    samples[c.id] = try (0..<views).compactMap { v in
-                        try ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).map { try trainer.sample($0, tokens: tokens) }
+                    samples[c.id] = (0..<views).compactMap { v in
+                        autoreleasepool { ClipBuilder.clip(fromStored: frames, count: c.frameCount, view: v).flatMap { try? trainer.sample($0, tokens: tokens) } }
                     }
                 }
                 var scores: [String: Double] = [:]
@@ -512,7 +512,7 @@ enum TuneTrial {
                     let train = pool.compactMap { samples[$0.id] }
                     print("fold \(fold): learning from \(train.count)")
                     for _ in 0..<rounds {
-                        for s in train.shuffled(using: &random) { try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) }
+                        for s in train.shuffled(using: &random) where !s.isEmpty { try autoreleasepool { _ = try trainer.learn(s.randomElement(using: &random)!.blinking(using: &random)) } }
                     }
                     let out = scratch.appendingPathComponent("\(UUID().uuidString)", isDirectory: true)
                     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -539,7 +539,7 @@ enum TuneNow {
             var state = Learning.load()
             state.lastTuning = result
             Learning.save(state)
-            print("done in \(Int(Date().timeIntervalSince(start)))s: \(result)")
+            print("done in \(Int(Date().timeIntervalSince(start)))s, most memory \(LipTrainer.memoryPeak / 1_048_576) MB: \(result)")
             exit(0)
         } catch {
             print("failed: \(error)")

@@ -14,11 +14,13 @@ public final class LipTrainer {
         case noGPU
         case tooLong
         case diverged
+        case memory
         public var errorDescription: String? {
             switch self {
             case .noGPU: return "This Mac's graphics chip can't be used for tuning."
             case .tooLong: return "A dictation is too long to learn from."
             case .diverged: return "Tuning didn't settle, so nothing was changed."
+            case .memory: return "Tuning stopped because it needed too much memory. Nothing was changed."
             }
         }
     }
@@ -56,6 +58,12 @@ public final class LipTrainer {
     }
 
     static let maxFrames = 512
+    private static let smallMac = ProcessInfo.processInfo.physicalMemory < 12 << 30
+    /// The longest dictation learned from. Long ones take the most memory, so a Mac with 8 GB leaves
+    /// out those over about 10 seconds.
+    static var longest: Int { smallMac ? 256 : maxFrames }
+    /// Tuning stops, changing nothing, if the app ever uses more than this.
+    static var memoryLimit: Int { smallMac ? 4 << 30 : 6 << 30 }
     static let maxTokens = 95
     /// Frames the visual front-end reads at once, and how many at each end are only context.
     private static let window = 64, windowEdge = 2
@@ -127,7 +135,7 @@ public final class LipTrainer {
 
     /// Runs the frozen visual front-end once, so training never repeats it.
     public func sample(_ clip: MouthClip, tokens: [Int]) throws -> Sample {
-        guard clip.frameCount <= Self.maxFrames, !tokens.isEmpty, tokens.count <= Self.maxTokens else { throw Problem.tooLong }
+        guard clip.frameCount <= Self.longest, !tokens.isEmpty, tokens.count <= Self.maxTokens else { throw Problem.tooLong }
         let graph = try frontGraph ?? makeFrontGraph(frames: Self.window)
         frontGraph = graph
         let picture = MouthClip.side * MouthClip.side, edge = Self.windowEdge, width = Self.featureWidth
@@ -161,6 +169,7 @@ public final class LipTrainer {
     /// One learning step on one dictation. Returns its loss before the step.
     @discardableResult
     public func learn(_ sample: Sample) throws -> Float {
+        guard Self.memoryInUse < Self.memoryLimit else { throw Problem.memory }
         let graph = try trainGraph(for: sample)
         var gradients: [String: [Float]] = [:]
         let loss: Float = autoreleasepool {

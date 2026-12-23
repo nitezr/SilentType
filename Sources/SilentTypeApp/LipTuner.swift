@@ -42,8 +42,9 @@ enum LipTuner {
         }
 
         // 1. How well the general model and the one in use read the sentences set aside.
-        let general = try CoreMLLipNetwork(folder: folder)
-        guard let pieces = PieceEncoder(tokens: general.tokens) else { throw Problem.unsupported }
+        // Each network is let go once it has been scored, so its memory is free while learning.
+        var general: CoreMLLipNetwork? = try CoreMLLipNetwork(folder: folder)
+        guard let pieces = general.flatMap({ PieceEncoder(tokens: $0.tokens) }) else { throw Problem.unsupported }
         func score(_ network: CoreMLLipNetwork, _ test: [LipClip], _ step: String, _ from: Double, _ to: Double) async throws -> [String: Double] {
             let reader = LipReader(network: network, tokens: network.tokens)
             var scores: [String: Double] = [:]
@@ -60,7 +61,8 @@ enum LipTuner {
         }
         let silent = plan.silentTest.count >= SilentCheck.minimum ? plan.silentTest : []
         let tests = plan.test + silent
-        let generalScores = try await score(general, tests, "Checking the general model", 0, 0.1)
+        let generalScores = try await score(general!, tests, "Checking the general model", 0, 0.1)
+        general = nil
 
         var previousScores: [String: Double]?
         let personal = DictationEngine.personalFolder()
@@ -77,10 +79,13 @@ enum LipTuner {
         for (i, clip) in plan.train.enumerated() {
             try await pause()
             report("Watching your dictations", Double(i) / Double(plan.train.count), 0.2, 0.35)
-            guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
-                  let tokens = pieces.encode(clip.label), let sample = try? trainer.sample(input, tokens: tokens) else { continue }
-            samples.append(sample)
+            autoreleasepool {
+                guard let frames = ClipStore.frames(clip), let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
+                      let tokens = pieces.encode(clip.label), let sample = try? trainer.sample(input, tokens: tokens) else { return }
+                samples.append(sample)
+            }
         }
+        trainer.finishSampling()
         guard samples.count >= TuningPlan.minimumTraining else { throw Problem.notEnough }
         var random = SeededRandom(seed: 1)
         let total = rounds * samples.count
@@ -88,7 +93,7 @@ enum LipTuner {
             for (i, k) in samples.indices.shuffled(using: &random).enumerated() {
                 try await pause()
                 report("Learning your lips, round \(round + 1) of \(rounds)", Double(round * samples.count + i) / Double(total), 0.35, 0.9)
-                try trainer.learn(samples[k].blinking(using: &random))
+                try autoreleasepool { _ = try trainer.learn(samples[k].blinking(using: &random)) }
             }
         }
 
@@ -99,6 +104,7 @@ enum LipTuner {
         try files.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: staging) }
         try trainer.save(to: staging.appendingPathComponent("LipEncoder.mlmodelc"))
+        trainer.forgetGraphs()
         let tuned = try CoreMLLipNetwork(folder: folder, personalEncoder: staging)
         let tunedScores = try await score(tuned, tests, "Checking the new model", 0.9, 1)
 
