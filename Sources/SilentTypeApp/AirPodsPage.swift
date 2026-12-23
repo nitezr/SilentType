@@ -1,9 +1,10 @@
+import AppKit
 import Combine
 import CoreMotion
 import SilentKit
 import SwiftUI
 
-/// Streams AirPods motion for the live charts on the AirPods page. Runs only while the page is open.
+/// Streams AirPods motion for the live charts on the AirPods page. Runs only while the page can be seen.
 @MainActor
 final class MotionMonitor: ObservableObject {
     struct Point { let t: Double; let v: (Double, Double, Double) }
@@ -33,6 +34,7 @@ final class MotionMonitor: ObservableObject {
         delegate = d
         manager.delegate = d
         start = Date()
+        acceleration = []; rotation = []; attitude = []; rateWindow = []
         queue.maxConcurrentOperationCount = 1
         manager.startDeviceMotionUpdates(to: queue) { [weak self] motion, _ in
             guard let m = motion else { return }
@@ -47,6 +49,8 @@ final class MotionMonitor: ObservableObject {
     }
 
     private func add(_ m: CMDeviceMotion, at now: Date) {
+        // A last reading can arrive just after stopping.
+        guard manager.isDeviceMotionActive else { return }
         let t = now.timeIntervalSince(start)
         streaming = true
         connected = true
@@ -76,6 +80,8 @@ final class MotionMonitor: ObservableObject {
 struct AirPodsPage: View {
     @ObservedObject var engine: DictationEngine
     @StateObject private var monitor = MotionMonitor()
+    /// Counted only when a clip is added or removed, because counting reads the whole clips folder.
+    @State private var motionCount = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
@@ -87,7 +93,7 @@ struct AirPodsPage: View {
             }
             .padding(.top, -(Space.xl - Space.xs))
 
-            MotionProgress(motion: ClipStore.motionCount, clips: ClipStore.count, on: engine.settings.airpodsMotion)
+            MotionProgress(motion: motionCount, clips: engine.clipCount, on: engine.settings.airpodsMotion)
 
             Card {
                 VStack(alignment: .leading, spacing: 10) {
@@ -124,7 +130,9 @@ struct AirPodsPage: View {
             Text("Motion is read only while this page is open or while you dictate with the switch on. It never leaves this Mac.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .onAppear { monitor.begin() }
+        .onAppear { motionCount = ClipStore.motionCount }
+        .onChange(of: engine.clipCount) { motionCount = ClipStore.motionCount }
+        .background(VisibilityWatcher { $0 ? monitor.begin() : monitor.end() })
         .onDisappear { monitor.end() }
     }
 
@@ -136,6 +144,47 @@ struct AirPodsPage: View {
         }
         if monitor.streaming { return "Streaming" }
         return "Waiting for AirPods"
+    }
+}
+
+/// Says when the window around a view is shown or hidden. Closing a window doesn't call onDisappear,
+/// because SilentType keeps the window to open it again.
+private struct VisibilityWatcher: NSViewRepresentable {
+    let change: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> Watcher { Watcher(change) }
+    func updateNSView(_ view: Watcher, context: Context) {}
+
+    final class Watcher: NSView {
+        private let change: @MainActor (Bool) -> Void
+        private var visible = false
+
+        init(_ change: @escaping @MainActor (Bool) -> Void) {
+            self.change = change
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window {
+                NotificationCenter.default.addObserver(self, selector: #selector(check), name: NSWindow.didChangeOcclusionStateNotification, object: window)
+            }
+            // SwiftUI may still be updating its views here.
+            DispatchQueue.main.async { [weak self] in self?.check() }
+        }
+
+        @objc private func check() {
+            let now = window?.occlusionState.contains(.visible) ?? false
+            guard now != visible else { return }
+            visible = now
+            change(now)
+        }
     }
 }
 
