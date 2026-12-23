@@ -19,7 +19,7 @@
 
 - **Fast voice dictation from day one.** Parakeet Ultra (or Parakeet v3) runs on the Neural Engine. Hold or tap a key, and your words land wherever you type.
 - **Learns your lips as you go.** Each voice dictation saves a small grey mouth clip labelled with what you said. A readiness ring shows how well it reads you, and you decide when to go silent.
-- **Reading practice.** Read a short set of sentences aloud, made on your Mac from your own dictations and vocabulary, to give lip learning cleaner examples faster.
+- **Reading practice.** Read a few short messages aloud, written on your Mac about the things you usually dictate, to give lip learning cleaner examples faster.
 - **Tunes itself to you, on your Mac.** One button on the Lip learning page trains the lip model on your own dictations in a few minutes, with nothing to install or upload. It then scores the old and new models on the same sentences, none of which they learned from, and keeps the better one.
 - **Three modes.** Voice, Whisper (voice and lips together) and Silent (lips only).
 - **On device by default.** Speech, lip reading and Apple Intelligence cleanup run on your Mac, and audio is never kept. OpenAI or Anthropic cleanup is optional, uses your own key (stored in the Keychain) and sends text only.
