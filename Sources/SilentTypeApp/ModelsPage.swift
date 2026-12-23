@@ -66,7 +66,7 @@ struct ModelsPage: View {
     private var subtitle: String {
         switch section {
         case .voice: return "Pick the model that turns your voice into text. Every one runs on this Mac."
-        case .lips: return "The lip reader starts from a research model and learns your lips as you dictate."
+        case .lips: return "Nothing to choose here: these work together. The main lip reader does the reading, your adapter tunes it to you, and the second reader is an optional extra."
         case .cleanup: return source == .local
             ? "Optional. Pick the AI that tidies your text. These run on this Mac."
             : "Optional. Your own key; only the text is sent, never audio or video."
@@ -78,7 +78,7 @@ struct ModelsPage: View {
     private func scoreTable(_ models: [ModelInfo], footer: Bool) -> some View {
         ModelTable {
             HStack(spacing: 14) {
-                Text("MODEL").padding(.leading, 70)
+                Text("MODEL").padding(.leading, section == .lips ? 52 : 70)
                 Spacer()
                 Text("ACCURACY").lineLimit(1).fixedSize().frame(width: 72, alignment: .leading)
                 Text("SPEED").frame(width: 58, alignment: .leading)
@@ -111,7 +111,8 @@ struct ModelsPage: View {
     private func scoreRow(_ m: ModelInfo) -> some View {
         let selected = inUse(m)
         return HStack(alignment: .center, spacing: 14) {
-            Radio(on: selected, enabled: use(m) != nil) { use(m)?() }
+            // The lip readers add to each other, so they get no choose-one button.
+            if m.kind != .lips { Radio(on: selected, enabled: use(m) != nil) { use(m)?() } }
             ModelTile(id: m.id)
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {
@@ -139,7 +140,7 @@ struct ModelsPage: View {
             .frame(width: 112, alignment: .leading)
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .background(selected ? Theme.violet.opacity(0.09) : Color.clear)
+        .background(selected && m.kind != .lips ? Theme.violet.opacity(0.09) : Color.clear)
         .opacity(m.available || (m.kind == .lips && engine.learning.adapterInstalled) ? 1 : 0.55)
     }
 
@@ -157,7 +158,10 @@ struct ModelsPage: View {
                     Text("\(Int(p * Double(LipModelPackage.main.sizeMB))) of \(LipModelPackage.main.sizeMB) MB").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             } else if engine.lipModelReady {
-                LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeLipModel() }
+                HStack(spacing: 12) {
+                    Text("In use").font(.caption).foregroundStyle(Theme.green)
+                    LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeLipModel() }
+                }
             } else {
                 HStack(spacing: 12) {
                     LinkButton(title: "Download", icon: "arrow.down.circle", tint: Theme.violet) { engine.downloadLipModel() }
@@ -165,19 +169,7 @@ struct ModelsPage: View {
                 }
             }
         } else if m.id == "flare-large" {
-            if let p = engine.secondReaderDownload {
-                HStack(spacing: 8) {
-                    ProgressView(value: p).frame(width: 140)
-                    Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
-            } else if engine.secondReaderInstalled {
-                HStack(spacing: 12) {
-                    Text(engine.readsFace ? "In use" : "Turn it on in Labs").font(.caption).foregroundStyle(engine.readsFace ? Theme.green : .secondary)
-                    LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeSecondReader() }
-                }
-            } else {
-                Text("Download it in Labs, under Silent mode").font(.caption).foregroundStyle(.secondary)
-            }
+            SecondReaderControls(engine: engine)
         } else if m.kind == .lips {
             Text(engine.learning.adapterInstalled ? "Trained" : "Not trained yet").font(.caption).foregroundStyle(.secondary)
         } else if let p = downloads.progress[m.id] {
@@ -490,6 +482,45 @@ struct ModelsPage: View {
 }
 
 // MARK: - Pieces
+
+/// Download, switch and remove for the second lip reader. It only reads in Silent mode, so this says
+/// when that is off.
+private struct SecondReaderControls: View {
+    @ObservedObject var engine: DictationEngine
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let p = engine.secondReaderDownload {
+                HStack(spacing: 8) {
+                    ProgressView(value: p).frame(width: 140)
+                    Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else if engine.secondReaderInstalled {
+                HStack(spacing: 12) {
+                    Toggle("Use with the main reader", isOn: Binding(get: { engine.settings.secondLipReader }, set: { v in engine.update { $0.secondLipReader = v } }))
+                        .toggleStyle(.switch).controlSize(.mini).font(.callout)
+                    LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeSecondReader() }
+                }
+            } else if engine.lipModelReady {
+                LinkButton(title: "Download", icon: "arrow.down.circle", tint: Theme.violet) { engine.downloadSecondReader() }
+            } else {
+                note("Download the main lip reader first.")
+            }
+            if let problem = engine.secondReaderProblem {
+                Text(problem).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            if !engine.settings.silentLab {
+                note("Only works in Silent mode, which is off.")
+                LinkButton(title: "Turn on Silent mode", icon: "mouth", tint: Theme.violet) { engine.update { $0.silentLab = true } }
+            }
+            note("While it's on, new clips also keep a small grey picture of your face, on this Mac only.")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+}
 
 /// A rounded table: header row, rows, optional footer.
 private struct ModelTable<Header: View, Rows: View, Footer: View>: View {
