@@ -1,10 +1,10 @@
 """Convert FLARE Large, the optional second lip reader, to two Core ML models.
 
-  FlareEncoder.mlpackage   lips and face [1, T, 1, 88, 88], hasFace [1]  ->  memory [1, T, 768]
+  FlareEncoder.mlpackage   lips and face [1, T, 1, 88, 88], hasface [1]  ->  memory [1, T, 768]
   FlareDecoder.mlpackage   tokens [B, L] + memory                        ->  next-token log-probs [B, V]
   flare-vocab.txt          one "piece<tab>score" per line, in token order
 
-FLARE reads the mouth and the whole face. With hasFace = 0 it reads the mouth alone, which is how
+FLARE reads the mouth and the whole face. With hasface = 0 it reads the mouth alone, which is how
 clips saved before the second reader existed are scored.
 
 The token order is changed so that it matches SilentType's lip reader: token 0 is never written and
@@ -77,10 +77,10 @@ class Encoder(torch.nn.Module):
         self.register_buffer("cos", cos)
         self.register_buffer("sin", sin)
 
-    def forward(self, lips, face, hasFace):
+    def forward(self, lips, face, hasface):
         e, t = self.encoder, lips.shape[1]
         lip = e.lip(lips.transpose(1, 2))
-        whole = e.face(face.transpose(1, 2)) * hasFace
+        whole = e.face(face.transpose(1, 2)) * hasface
         x = torch.cat([torch.zeros_like(lip), whole, lip], 1).transpose(1, 2)
         x = e.post_extract_proj(e.layer_norm(x))
         for layer in e.layers:
@@ -156,8 +156,8 @@ def main():
     t = 75
     lips, face, has_face = torch.randn(1, t, 1, 88, 88), torch.randn(1, t, 1, 88, 88), torch.ones(1)
     clip = torch.export.Dim("frames", min=MIN_FRAMES, max=MAX_FRAMES)
-    convert(encoder, {"lips": lips, "face": face, "hasFace": has_face},
-            {"lips": {1: clip}, "face": {1: clip}, "hasFace": None}, ["memory"], args.out / "FlareEncoder.mlpackage",
+    convert(encoder, {"lips": lips, "face": face, "hasface": has_face},
+            {"lips": {1: clip}, "face": {1: clip}, "hasface": None}, ["memory"], args.out / "FlareEncoder.mlpackage",
             "Mouth and face video (88x88 grey, normalised) to encoder memory", author, licence)
 
     beam = torch.export.Dim("beam", min=1, max=MAX_BEAM)

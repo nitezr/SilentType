@@ -485,7 +485,9 @@ enum LipEval {
             guard let frames = ClipStore.frames(clip) else { continue }
             let start = Date()
             guard let input = ClipBuilder.clip(fromStored: frames, face: ClipStore.face(clip), count: clip.frameCount),
-                  let best = autoreleasepool(invoking: { (try? reader.read(input))?.first?.text }) else { continue }
+                  let best = autoreleasepool(invoking: { () -> String? in
+                      do { return try reader.read(input).first?.text } catch { print("\(clip.id): \(error)"); return nil }
+                  }) else { continue }
             times.append(Date().timeIntervalSince(start))
             let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
             print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))

@@ -29,7 +29,7 @@ public final class FlareNetwork: LipNetwork, @unchecked Sendable {
         let features = try MLDictionaryFeatureProvider(dictionary: [
             "lips": try CoreMLLipNetwork.video(clip.pixels, frames: clip.frameCount),
             "face": try CoreMLLipNetwork.video(clip.face ?? clip.pixels, frames: clip.frameCount),
-            "hasFace": hasFace,
+            "hasface": hasFace,
         ])
         let out = try encoderLock.withLock { try encoder.prediction(from: features) }
         guard let memory = out.featureValue(for: "memory")?.multiArrayValue else {
