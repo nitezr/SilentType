@@ -60,6 +60,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
     /// Called about 8 times a second while `checking` is on.
     var onCheck: ((CameraCheck) -> Void)?
     var checking = false
+    /// Development aids: sees every frame, and can keep to widescreen to compare.
+    var onBuffer: ((CVPixelBuffer) -> Void)?
+    var widescreen = false
 
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "silenttype.camera", qos: .userInteractive)
@@ -67,6 +70,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
     private let context = CIContext()
     private var configuredID: String??
     private var lastCheck = 0.0
+    private var device: AVCaptureDevice?
+    /// The tall format to use instead of the 720p preset, if the camera has one.
+    private var format: AVCaptureDevice.Format?
 
     var isRunning: Bool { session.isRunning }
 
@@ -88,7 +94,38 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
             timing.withLock { seen = nil }
         }
         // Starting the session can take most of a second; don't hold up the key or the mic for it.
-        queue.async { [session] in if !session.isRunning { session.startRunning() } }
+        queue.async { [self] in
+            guard !session.isRunning else { return }
+            // macOS goes back to the preset's format unless the device stays locked while it starts.
+            let locked = format != nil && (try? device?.lockForConfiguration()) != nil
+            if locked { useFormat() }
+            session.startRunning()
+            if locked { device?.unlockForConfiguration() }
+        }
+    }
+
+    /// Call with the device locked.
+    private func useFormat() {
+        guard let device else { return }
+        if let format, device.activeFormat != format { device.activeFormat = format }
+        // Lip reading wants a steady 30 fps more than it wants resolution.
+        if device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.maxFrameRate >= 30 }) {
+            let fps = CMTime(value: 1, timescale: 30)
+            device.activeVideoMinFrameDuration = fps
+            device.activeVideoMaxFrameDuration = fps
+        }
+    }
+
+    /// The most nearly square size, as an index into `sizes`. Widescreen video leaves out the top and
+    /// bottom of what many cameras see, so a tilted laptop screen soon puts your chin out of the picture.
+    /// nil when nothing is taller than widescreen; upright phone video is too narrow to use.
+    static func tallest(_ sizes: [(width: Int, height: Int)]) -> Int? {
+        sizes.indices.filter { sizes[$0].height >= 1000 && sizes[$0].height <= sizes[$0].width && sizes[$0].height * 16 > sizes[$0].width * 10 }
+            .max { a, b in
+                let (p, q) = (sizes[a], sizes[b])
+                let (l, r) = (p.height * q.width, q.height * p.width)
+                return l == r ? p.width > q.width : l < r
+            }
     }
 
     func stop() {
@@ -108,21 +145,28 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
         guard session.canAddInput(input) else { throw CameraError.busy }
         session.addInput(input)
         if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
+        self.device = device
+        let steady = device.formats.filter { $0.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 30 } }
+        let sizes = steady.map { let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription); return (width: Int(d.width), height: Int(d.height)) }
+        let tall = widescreen ? nil : Self.tallest(sizes)
+        format = tall.map { steady[$0] }
 
         let output = AVCaptureVideoDataOutput()
         output.alwaysDiscardsLateVideoFrames = true
-        output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        var video: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        if let size = tall.map({ sizes[$0] }) {
+            // As many pixels as 720p has, so finding the face takes no longer.
+            let shrink = min(1, (1280.0 * 720 / Double(size.width * size.height)).squareRoot())
+            video[kCVPixelBufferWidthKey as String] = Int(Double(size.width) * shrink / 2) * 2
+            video[kCVPixelBufferHeightKey as String] = Int(Double(size.height) * shrink / 2) * 2
+        }
+        output.videoSettings = video
         output.setSampleBufferDelegate(self, queue: queue)
         guard session.canAddOutput(output) else { throw CameraError.busy }
         session.addOutput(output)
 
-        // Lip reading wants a steady 30 fps more than it wants resolution.
         if (try? device.lockForConfiguration()) != nil {
-            if device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.maxFrameRate >= 30 }) {
-                let fps = CMTime(value: 1, timescale: 30)
-                device.activeVideoMinFrameDuration = fps
-                device.activeVideoMaxFrameDuration = fps
-            }
+            useFormat()
             device.unlockForConfiguration()
         }
         configuredID = .some(deviceID)
@@ -135,6 +179,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unc
             if time - lastCheck >= 0.12 { lastCheck = time; onCheck?(check(buffer)) }
             return
         }
+        onBuffer?(buffer)
         let arrived = CACurrentMediaTime()
         let crop = tracker.crop(buffer, time: time)
         if crop != nil { timing.withLock { if seen == nil { seen = arrived } } }

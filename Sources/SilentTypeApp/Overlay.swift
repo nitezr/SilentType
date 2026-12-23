@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import LipReader
 import SilentKit
 import SwiftUI
 
@@ -76,7 +77,7 @@ struct OverlayView: View {
         switch engine.phase {
         case .listening:
             if !engine.draft.isEmpty { label = engine.draft }
-            else if silent { label = "Mouth your words…" }
+            else if silent { label = engine.cutOff?.shortAdvice ?? "Mouth your words…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if let p = engine.activePrompt { label = engine.handsFree ? "\(p.name) · tap \(engine.finishKeyLabel) to finish" : p.name }
             else if engine.handsFree { label = "Hands-free · tap \(engine.finishKeyLabel) to finish" }
@@ -87,7 +88,7 @@ struct OverlayView: View {
         return PillState(phase: engine.phase, level: engine.level, label: label, mouth: engine.mouth,
                          watchingLips: silent || engine.settings.learnLips, faceVisible: engine.faceVisible,
                          silent: silent, mode: engine.settings.inputMode, warned: engine.cleanupNote != nil,
-                         handsFree: engine.handsFree, keyLabel: engine.finishKeyLabel)
+                         handsFree: engine.handsFree, keyLabel: engine.finishKeyLabel, cutOff: engine.cutOff)
     }
 }
 
@@ -104,9 +105,30 @@ struct PillState {
     var warned: Bool
     var handsFree: Bool
     var keyLabel: String
+    var cutOff: MouthCrop.CutOff?
+
+    var lipsInView: Bool { faceVisible && cutOff == nil }
+    var lipsHelp: String { cutOff?.advice ?? (faceVisible ? "Lips in view" : "Can't see your lips") }
 
     var listening: Bool { phase == .listening }
     var busy: Bool { phase == .transcribing || phase == .polishing }
+}
+
+extension MouthCrop.CutOff {
+    /// Fits on the pill's one line.
+    var shortAdvice: String {
+        switch self {
+        case .bottom: return "Tilt the screen towards you a little"
+        case .elsewhere: return "Move to the middle of the picture"
+        }
+    }
+
+    var advice: String {
+        switch self {
+        case .bottom: return "Your chin is out of the picture. Tilt the screen towards you a little."
+        case .elsewhere: return "Your mouth is at the edge of the picture. Move to the middle."
+        }
+    }
 }
 
 /// What the pill's buttons do. Previews in Settings pass none, so they draw no buttons.
@@ -246,8 +268,8 @@ struct PillView: View {
 
     // MARK: Camera
 
-    /// A round mouth picture at the front of the pill. Its ring is green while your lips are in
-    /// view and amber when they aren't, so no extra words are needed.
+    /// A round face picture at the front of the pill. Its ring is green while your lips are in
+    /// view and amber when they aren't, or are cut off by the edge, so no extra words are needed.
     @ViewBuilder private func cameraPill(words: Bool) -> some View {
         HStack(spacing: 9) {
             if state.listening {
@@ -283,8 +305,8 @@ struct PillView: View {
             }
         }
         .frame(width: 30, height: 30)
-        .overlay(Circle().strokeBorder(state.watchingLips ? (state.faceVisible ? Theme.green : Theme.amber) : .white.opacity(0.15), lineWidth: 2))
-        .help(state.faceVisible ? "Lips in view" : "Can't see your lips")
+        .overlay(Circle().strokeBorder(state.watchingLips ? (state.lipsInView ? Theme.green : Theme.amber) : .white.opacity(0.15), lineWidth: 2))
+        .help(state.lipsHelp)
     }
 
     // MARK: Parts
@@ -319,8 +341,8 @@ struct PillView: View {
     }
 
     private var faceDot: some View {
-        Circle().fill(state.faceVisible ? Theme.green : Theme.amber).frame(width: 6, height: 6)
-            .help(state.faceVisible ? "Lips visible" : "Can't see your lips")
+        Circle().fill(state.lipsInView ? Theme.green : Theme.amber).frame(width: 6, height: 6)
+            .help(state.lipsHelp)
     }
 }
 

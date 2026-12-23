@@ -38,6 +38,7 @@ final class PracticeSession: ObservableObject, Identifiable {
     @Published private(set) var seconds = 0.0
     @Published private(set) var mouth: CGImage?
     @Published private(set) var faceVisible = false
+    @Published private(set) var cutOff: MouthCrop.CutOff?
 
     /// True when you mouth the sentences without a sound.
     private(set) var silently: Bool
@@ -250,6 +251,7 @@ final class PracticeSession: ObservableObject, Identifiable {
     private func receive(_ crop: MouthCrop?) {
         guard open, phase != .done else { return }
         faceVisible = crop != nil
+        if cutOff != crop?.cutOff { cutOff = crop?.cutOff }
         if phase == .reading {
             framesSeen += 1
             if let crop { clip.add(crop) }
@@ -334,7 +336,10 @@ struct PracticeSheet: View {
         .overlay(Circle().strokeBorder(session.phase == .reading ? Theme.pink : .clear, lineWidth: 3))
     }
 
-    private var problem: Bool { if case .again = session.phase { return true } else { return false } }
+    private var problem: Bool {
+        if session.cutOff != nil, session.phase == .ready || session.phase == .reading { return true }
+        if case .again = session.phase { return true } else { return false }
+    }
 
     private var primary: String {
         switch session.phase {
@@ -346,6 +351,7 @@ struct PracticeSheet: View {
     }
 
     private var status: String {
+        if let cut = session.cutOff, session.phase == .ready || session.phase == .reading { return cut.advice }
         switch session.phase {
         case .reading: return session.faceVisible ? (silently ? "Watching your lips. Press Space when you finish." : "Reading. Press Space when you finish.") : "I can't see your mouth. Face the camera."
         case .checking: return "Checking\u{2026}"

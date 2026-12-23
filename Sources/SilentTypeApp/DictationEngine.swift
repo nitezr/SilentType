@@ -23,6 +23,8 @@ final class DictationEngine: ObservableObject {
     @Published private(set) var level: Float = 0
     @Published private(set) var mouth: CGImage?
     @Published private(set) var faceVisible = false
+    /// Set while part of your mouth or chin is outside the camera's picture.
+    @Published private(set) var cutOff: MouthCrop.CutOff?
     @Published private(set) var speechState: SpeechEngine.State = .notLoaded
     @Published private(set) var lipModelReady = false
     /// 0...1 while the lip model downloads; nil otherwise.
@@ -471,6 +473,7 @@ final class DictationEngine: ObservableObject {
         framesSeen = 0
         mouth = nil
         faceVisible = false
+        cutOff = nil
         draft = ""
         recording = true
         startedAt = Date()
@@ -992,6 +995,7 @@ final class DictationEngine: ObservableObject {
         guard recording else { return }
         framesSeen += 1
         faceVisible = crop != nil
+        if cutOff != crop?.cutOff { cutOff = crop?.cutOff }
         guard let crop else { return }
         if clip.crops.isEmpty && settings.playSounds && settings.inputMode == .silent { Chime.start() }
         clip.add(crop)
@@ -1000,7 +1004,7 @@ final class DictationEngine: ObservableObject {
 
     static func image(_ crop: MouthCrop) -> CGImage? {
         let side = MouthCrop.side
-        guard let provider = CGDataProvider(data: Data(crop.pixels) as CFData) else { return nil }
+        guard let provider = CGDataProvider(data: Data(crop.preview ?? crop.pixels) as CFData) else { return nil }
         return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
                        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
                        provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)

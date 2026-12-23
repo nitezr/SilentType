@@ -281,4 +281,15 @@ final class SecondReaderTests: XCTestCase {
         XCTAssertEqual(whole.part(3..<8).face?.count, 5 * 88 * 88)
         XCTAssertNil(try build(faces: 19).face)
     }
+
+    func testNoticesAMouthPastTheEdge() {
+        let frame = CGSize(width: 1280, height: 720)
+        func check(_ x: CGFloat, _ y: CGFloat) -> MouthCrop.CutOff? { MouthTracker.cutOff(center: CGPoint(x: x, y: y), reach: 100, frame: frame) }
+        XCTAssertNil(check(640, 360))
+        XCTAssertNil(check(640, 75)) // an eighth is missing: only neck and collar
+        XCTAssertEqual(check(640, 60), .bottom)
+        XCTAssertEqual(check(640, 680), .elsewhere)
+        XCTAssertEqual(check(50, 360), .elsewhere)
+        XCTAssertEqual(check(1240, 360), .elsewhere)
+    }
 }

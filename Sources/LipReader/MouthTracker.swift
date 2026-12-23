@@ -8,16 +8,24 @@ public struct MouthCrop: Sendable {
     public static let side = 96
     public let time: Double          // seconds, from the camera clock
     public let pixels: [UInt8]       // row-major, top row first
-    /// The whole face at the same size, unturned. Only cut when the second reader needs it.
+    /// The whole face at the same size, unturned. Only kept when the second reader needs it.
     public let face: [UInt8]?
     /// How open the mouth is (lip gap over mouth width), for the live meter.
     public let openness: Float
+    /// The face around the mouth, for the live picture. The lip models never see it.
+    public let preview: [UInt8]?
+    /// Set when the camera's picture ends before the mouth crop does, so part of it is missing.
+    public let cutOff: CutOff?
 
-    public init(time: Double, pixels: [UInt8], face: [UInt8]? = nil, openness: Float) {
+    public enum CutOff: Sendable { case bottom, elsewhere }
+
+    public init(time: Double, pixels: [UInt8], face: [UInt8]? = nil, openness: Float, preview: [UInt8]? = nil, cutOff: CutOff? = nil) {
         self.time = time
         self.pixels = pixels
         self.face = face
         self.openness = openness
+        self.preview = preview
+        self.cutOff = cutOff
     }
 }
 
@@ -35,7 +43,7 @@ public final class MouthTracker: @unchecked Sendable {
     private var scale: CGFloat = 1
     private var angle: CGFloat = 0
     private var faceBox: (x: CGFloat, y: CGFloat, side: CGFloat)?
-    /// Also cut out the whole face, for the second reader.
+    /// Also keep the whole face with each crop, for the second reader.
     public var wantsFace = false
 
     public init() {}
@@ -81,6 +89,8 @@ public final class MouthTracker: @unchecked Sendable {
         }
         guard let c = center else { return nil }
 
+        // Beyond the camera's edge the crop is black. Repeating the edge there looks nicer but reads worse:
+        // with the bottom 30 rows of 90 clips missing, 28% of words right against 36% for black.
         let half = CGFloat(MouthCrop.side) / 2
         let transform = CGAffineTransform(translationX: -c.x, y: -c.y)
             .concatenating(CGAffineTransform(rotationAngle: -angle))
@@ -90,8 +100,18 @@ public final class MouthTracker: @unchecked Sendable {
             .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0])
             .transformed(by: transform, highQualityDownsample: true)
 
-        let whole = wantsFace ? render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes)) : nil
-        return MouthCrop(time: time, pixels: render(image), face: whole, openness: Self.openness(lipPoints))
+        let whole = render(faceImage(buffer, eyes: Self.mean([l, r]), mouth: mouth, apart: eyes))
+        return MouthCrop(time: time, pixels: render(image), face: wantsFace ? whole : nil, openness: Self.openness(lipPoints),
+                         preview: whole, cutOff: Self.cutOff(center: c, reach: half / scale, frame: size))
+    }
+
+    /// Whether more than 15% of a square crop lies past an edge of the frame (origin bottom left).
+    /// Below the mouth that means the chin is gone and the lips are next.
+    static func cutOff(center: CGPoint, reach: CGFloat, frame: CGSize) -> MouthCrop.CutOff? {
+        let allowed = 0.15 * 2 * reach
+        if reach - center.y > allowed { return .bottom }
+        if reach - center.x > allowed || center.x + reach - frame.width > allowed || center.y + reach - frame.height > allowed { return .elsewhere }
+        return nil
     }
 
     private func render(_ image: CIImage) -> [UInt8] {
