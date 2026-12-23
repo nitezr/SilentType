@@ -394,7 +394,7 @@ final class PracticeTests: XCTestCase {
     func testDailyTuningWaitsForTheRightMoment() {
         let now = Date(timeIntervalSince1970: 1_000_000), hour: TimeInterval = 3600
         func clips(_ count: Int, at date: Date) -> [LipClip] {
-            (0..<count).map { LipClip(id: "clip-\($0)", date: date, frameCount: 50, label: "sentence number \($0)", silent: false) }
+            (0..<count).map { LipClip(id: UUID().uuidString, date: date, frameCount: 50, label: "sentence number \($0)", silent: false) }
         }
         let saved = clips(80, at: now - 2 * hour)
         func status(_ state: LearningState = LearningState(), _ clips: [LipClip]? = nil, on: Bool = true, power: Bool = true,
