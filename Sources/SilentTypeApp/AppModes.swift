@@ -2,7 +2,7 @@ import AppKit
 import SilentKit
 import SwiftUI
 
-/// What the dictation key does in each app: "Everything else" plus the apps you added, each with a
+/// What the dictation key does in each app: "All other apps" plus the apps you added, each with a
 /// tone, a prompt and a private switch. Click a row to edit it and try it on your own words.
 struct PerAppModes: View {
     @ObservedObject var engine: DictationEngine
@@ -12,7 +12,7 @@ struct PerAppModes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionTitle(title: "Dictation key", detail: "What \(engine.settings.dictationKeyLabel) does in each app. Chat can be casual, email formal, code exact. Click an app to change it.")
-            Card {
+            Card(rows: true) {
                 VStack(spacing: 0) {
                     row(.everythingElse)
                     ForEach(apps, id: \.self) { id in
@@ -104,7 +104,7 @@ enum ModeTarget: Identifiable, Hashable {
 
     var name: String {
         switch self {
-        case .everythingElse: return "Everything else"
+        case .everythingElse: return "All other apps"
         case .app(let id): return AppInfo.name(id)
         }
     }
@@ -162,7 +162,7 @@ struct AppModeSheet: View {
                 GridRow {
                     Text("Prompt").font(.callout.weight(.medium))
                     Picker("", selection: promptBinding) {
-                        if case .app = target { Text("Same as everything else").tag("") }
+                        if case .app = target { Text("Same as all other apps").tag("") }
                         Text(PerAppModes.plain).tag(target == .everythingElse ? "" : "none")
                         ForEach(engine.settings.prompts) { Text($0.name).tag($0.id) }
                     }.labelsHidden().frame(width: 220).disabled(target != .everythingElse && style == .verbatim)

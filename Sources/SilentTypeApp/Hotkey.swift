@@ -98,7 +98,8 @@ final class Hotkey {
         DispatchQueue.main.async { self.onCancel?() }
     }
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) {
+    /// Not private, so tests can send it keys.
+    func handle(_ type: CGEventType, _ event: CGEvent) {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }

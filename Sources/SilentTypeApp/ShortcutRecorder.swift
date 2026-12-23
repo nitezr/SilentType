@@ -37,10 +37,13 @@ struct ShortcutRecorder: View {
                 .buttonStyle(.plain)
                 .help(recording ? (single ? "Press one key like Right ⌘, or a combination like ⌥1. Esc cancels." : "Press a key with ⌘, ⌥ or ⌃. Esc cancels.")
                       : "Click, then press the new shortcut")
-                if value != nil && !recording {
+                if (value != nil && !recording) || single {
                     Button { set(nil); message = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .buttonStyle(.plain)
                         .help("Turn off this shortcut")
+                        // In a list, keep the space so every row's key lines up.
+                        .opacity(value == nil || recording ? 0 : 1).disabled(value == nil || recording)
+                        .accessibilityHidden(value == nil || recording)
                 }
             }
             if let message {
