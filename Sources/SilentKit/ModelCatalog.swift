@@ -72,21 +72,21 @@ public enum ModelCatalog {
     ]
 
     public static let lips: [ModelInfo] = [
-        ModelInfo(id: "auto-avsr-vsr", kind: .lips, name: "Auto-AVSR lip reader", publisher: "Imperial College / Meta AI research",
-                  bestFor: "The starting point SilentType tunes to your lips.", speed: 4, accuracy: 2,
+        ModelInfo(id: "auto-avsr-vsr", kind: .lips, name: "Main lip reader", publisher: "Imperial College / Meta AI research",
+                  bestFor: "Auto-AVSR. Reads the shapes your mouth makes.", speed: 4, accuracy: 2,
                   downloadMB: 220, ramMB: 1000, languages: "English",
                   runsOn: "Neural Engine + GPU", license: "Research use only",
                   badges: ["Base"], available: true),
-        ModelInfo(id: "flare-large", kind: .lips, name: "FLARE second reader", publisher: "Jing-Xuan Zhang",
-                  bestFor: "Reads your whole face alongside the main lip reader, and the two agree on the words. More right, but slower.", speed: 2, accuracy: 3,
-                  downloadMB: 351, ramMB: 0, languages: "English",
-                  runsOn: "CPU + GPU", license: "MIT (some training data is research only)",
-                  badges: ["Optional"], available: true),
-        ModelInfo(id: "my-lip-adapter", kind: .lips, name: "My lip adapter", publisher: "Trained on this Mac",
-                  bestFor: "Your personal layer, learned from your own dictations.", speed: 4, accuracy: 0,
+        ModelInfo(id: "my-lip-adapter", kind: .lips, name: "Your lip adapter", publisher: "Trained on this Mac",
+                  bestFor: "Tunes the main reader to your lips. Learned from your own dictations.", speed: 4, accuracy: 0,
                   downloadMB: 0, ramMB: 50, languages: "English",
                   runsOn: "Neural Engine + GPU", license: "Yours",
                   badges: ["Personal"], available: false),
+        ModelInfo(id: "flare-large", kind: .lips, name: "Second lip reader", publisher: "Jing-Xuan Zhang",
+                  bestFor: "Optional. FLARE also reads your whole face. More words right, about a second slower.", speed: 2, accuracy: 3,
+                  downloadMB: 351, ramMB: 0, languages: "English",
+                  runsOn: "CPU + GPU", license: "MIT (some training data is research only)",
+                  badges: ["Optional"], available: true),
     ]
 
     public static let cleanup: [ModelInfo] = [
