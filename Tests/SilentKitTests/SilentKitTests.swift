@@ -16,6 +16,7 @@ final class VocabularyTests: XCTestCase {
     func testLookAlikeLeavesOrdinaryWordsAlone() {
         let v = Vocabulary(words: ["GitHub"])
         XCTAssertEqual(v.apply(to: "see you at the meeting", lips: true), "see you at the meeting")
+        XCTAssertEqual(Vocabulary(words: ["Ankita"]).apply(to: "I don't know", lips: true), "I don't know")
     }
 
     func testBulkImport() {
@@ -609,6 +610,16 @@ final class LabelCheckTests: XCTestCase {
     }
 
     #if canImport(NaturalLanguage)
+    func testCatchesSpeechInTheWrongLanguage() {
+        for text in ["Ken Juji acting jetzt zwei Freitag unter Ort.", "Den News hatte die Disney Black Friday afternoon.",
+                     "Negolias nie prileg, nemaci na svemas."] {
+            XCTAssertFalse(LabelCheck.matches(text, language: "en-IN"), text)
+        }
+        XCTAssertTrue(LabelCheck.matches("Vielen Dank für Ihre Aufmerksamkeit", language: "de-DE"))
+        XCTAssertTrue(LabelCheck.matches("Baat and Wafa numbers", language: "en-IN", ignoring: ["Baat", "Wafa"]))
+        XCTAssertTrue(LabelCheck.matches("Ask Priya and Nishu about Roorkee", language: "en-IN"))
+    }
+
     func testLeavesOutOtherLanguages() {
         for label in ["Men og vejta på trolligheter om det hele.", "Jest nowy samochód na ulicy.", "Vielen Dank für Ihre Aufmerksamkeit"] {
             XCTAssertFalse(LabelCheck.trusted(label), label)
