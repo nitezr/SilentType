@@ -282,6 +282,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var silentLab = false {
         didSet { if !silentLab { inputMode = .voice } }
     }
+    /// Read lips with FLARE as well as the main lip model, once it has been downloaded.
+    public var secondLipReader = false
     /// Languages you dictate in (BCP-47, such as "en-US"). The first is your main language.
     /// English only by default; up to two. See `Languages`.
     public var languages: [String] = [Languages.english] { didSet { if languages != Languages.normalised(languages) { languages = Languages.normalised(languages) } } }
@@ -365,6 +367,7 @@ public struct Settings: Codable, Equatable, Sendable {
         // "hybrid" was Whisper mode, which typed the same words as Voice. It reads as Voice now.
         inputMode = v(.inputMode, d.inputMode)
         silentLab = v(.silentLab, d.silentLab) || inputMode == .silent
+        secondLipReader = v(.secondLipReader, d.secondLipReader)
         languages = Languages.normalised(v(.languages, d.languages))
         secondLanguageShortcut = (try? c.decodeIfPresent(KeyCombo.self, forKey: .secondLanguageShortcut)) ?? nil
         appLanguages = v(.appLanguages, d.appLanguages)
@@ -496,10 +499,11 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "silentLab", "learnLips", "autoTune", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard":
+        case "silentLab", "secondLipReader", "learnLips", "autoTune", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "silentLab": silentLab = b
+            case "secondLipReader": secondLipReader = b
             case "learnLips": learnLips = b
             case "autoTune": autoTune = b
             case "screenContext": screenContext = b
@@ -519,7 +523,7 @@ public struct Settings: Codable, Equatable, Sendable {
         return nil
     }
 
-    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "silentLab", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
+    public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "silentLab", "secondLipReader", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "autoTune", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
                                       "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]

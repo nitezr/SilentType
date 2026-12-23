@@ -391,6 +391,10 @@ struct LabsPage: View {
                         Toggle("", isOn: Binding(get: { engine.settings.silentLab }, set: { v in engine.update { $0.silentLab = v } }))
                             .labelsHidden().toggleStyle(.switch)
                     }
+                    if engine.settings.silentLab {
+                        Divider()
+                        OptionRow(title: "Second lip reader", help: secondReaderHelp) { secondReader }
+                    }
                     Divider()
                     OptionRow(title: "Lip learning", help: "Your score, reading practice, and tuning the lip model to you. \(engine.settings.learnLips ? "Learning while you dictate by voice" : "Learning is off"), \(engine.clipCount) clip\(engine.clipCount == 1 ? "" : "s") saved.") {
                         Button("Open") { go(.learning) }.buttonStyle(QuietButtonStyle())
@@ -400,6 +404,28 @@ struct LabsPage: View {
             if engine.settings.silentLab { SilentSwitch(engine: engine) }
         }
         .onAppear { engine.refreshLearning() }
+    }
+
+    private var secondReaderHelp: String {
+        if let problem = engine.secondReaderProblem { return problem }
+        return "FLARE reads your whole face next to the main lip reader, and SilentType types the sentence both find most likely. On test recordings of three other people it raised words read right from 68% to 76%. Silent mode takes about a second longer to answer. While it's on, new clips also keep a small grey picture of your face, on this Mac only."
+    }
+
+    @ViewBuilder private var secondReader: some View {
+        if let p = engine.secondReaderDownload {
+            HStack(spacing: 8) {
+                ProgressView(value: p).frame(width: 100)
+                Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        } else if engine.secondReaderInstalled {
+            Toggle("", isOn: Binding(get: { engine.settings.secondLipReader }, set: { v in engine.update { $0.secondLipReader = v } }))
+                .labelsHidden().toggleStyle(.switch)
+        } else {
+            Button("Download \(LipModelPackage.second.sizeMB) MB") { engine.downloadSecondReader() }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(!engine.lipModelReady)
+                .help(engine.lipModelReady ? "" : "Download the main lip model in Models first.")
+        }
     }
 
     private var silentHelp: String {
@@ -434,7 +460,7 @@ struct LearningPage: View {
                 ReadinessRing(accuracy: engine.learning.silentAccuracy)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.title2.bold())
-                    Text("When you dictate by voice with Learn my lips on, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
+                    Text("When you dictate by voice with Learn my lips on, SilentType keeps a small grey picture of your mouth with what you said, and of your face too while the second lip reader is on. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -985,7 +1011,7 @@ struct SettingsPage: View {
 
 
             VStack(alignment: .leading, spacing: 8) {
-                SectionTitle(title: "Lip data", detail: "Short mouth clips from your dictations, used only to learn your lips. Kept on this Mac.")
+                SectionTitle(title: "Lip data", detail: "Short mouth clips from your dictations, and face clips while the second lip reader is on. Used only to learn your lips and kept on this Mac.")
                 Card(rows: true) {
                     OptionRow(title: "\(engine.clipCount) clips saved", help: "See accuracy, turn learning off or delete clips in Labs › Lip learning.") {
                         Button("Manage…") { go(.learning) }.buttonStyle(QuietButtonStyle())

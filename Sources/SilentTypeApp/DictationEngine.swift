@@ -28,6 +28,12 @@ final class DictationEngine: ObservableObject {
     /// 0...1 while the lip model downloads; nil otherwise.
     @Published private(set) var lipDownload: Double?
     @Published private(set) var lipDownloadError: String?
+    /// The second lip reader: on this Mac, reading now, and 0...1 while it downloads.
+    @Published private(set) var secondReaderInstalled = LipModelPackage.second.installed
+    @Published private(set) var secondReaderReady = false
+    @Published private(set) var secondReaderDownload: Double?
+    @Published private(set) var secondReaderProblem: String?
+    private var loadingLips = 0
     /// 0...1 while built-in S1-mini downloads; nil otherwise.
     @Published private(set) var s1Download: Double?
     @Published private(set) var s1DownloadError: String?
@@ -148,10 +154,12 @@ final class DictationEngine: ObservableObject {
         let oldModel = settings.voiceModel
         let oldLanguages = settings.languages
         let oldLogin = settings.launchAtLogin
+        let oldReaders = readsFace
         let oldCamera = settings.cameraID
         change(&settings)
         if settings.cameraID != oldCamera { prepareCamera() }
         try? settings.save()
+        if readsFace != oldReaders { readersChanged() }
         if settings.launchAtLogin != oldLogin { LoginItem.apply(settings.launchAtLogin) }
         applyShortcuts()
         if settings.voiceModel != oldModel || settings.languages.first != oldLanguages.first { loadSpeech() }
@@ -164,7 +172,9 @@ final class DictationEngine: ObservableObject {
         guard fresh != settings else { return }
         let oldModel = settings.voiceModel
         let oldLanguages = settings.languages
+        let oldReaders = readsFace
         settings = fresh
+        if readsFace != oldReaders { readersChanged() }
         applyShortcuts()
         if fresh.voiceModel != oldModel || fresh.languages.first != oldLanguages.first { loadSpeech() }
         else if fresh.languages != oldLanguages { refreshLanguages(warm: true) }
@@ -229,7 +239,7 @@ final class DictationEngine: ObservableObject {
         lipDownload = 0
         Task {
             do {
-                try await LipModelPackage.install { p in
+                try await LipModelPackage.main.install { p in
                     Task { @MainActor in if self.lipDownload != nil { self.lipDownload = max(self.lipDownload ?? 0, p) } }
                 }
                 lipDownload = nil
@@ -239,6 +249,45 @@ final class DictationEngine: ObservableObject {
                 lipDownloadError = error.localizedDescription
             }
         }
+    }
+
+    /// Whether clips should keep the whole face, for the second reader.
+    var readsFace: Bool { settings.silentLab && settings.secondLipReader && secondReaderInstalled }
+
+    /// Downloads the second lip reader and turns it on. Only from a button press.
+    func downloadSecondReader() {
+        guard secondReaderDownload == nil else { return }
+        secondReaderProblem = nil
+        secondReaderDownload = 0
+        Task {
+            do {
+                try await LipModelPackage.second.install { p in
+                    Task { @MainActor in if self.secondReaderDownload != nil { self.secondReaderDownload = max(self.secondReaderDownload ?? 0, p) } }
+                }
+                secondReaderDownload = nil
+                update { $0.secondLipReader = true }
+                secondReaderInstalled = true
+                readersChanged()
+            } catch {
+                secondReaderDownload = nil
+                secondReaderProblem = error.localizedDescription
+            }
+        }
+    }
+
+    func removeSecondReader() {
+        update { $0.secondLipReader = false }
+        LipModelPackage.second.remove()
+        secondReaderInstalled = false
+    }
+
+    /// The score on show belongs to the readers that were in use, so measure again when they change.
+    private func readersChanged() {
+        var state = Learning.load()
+        state.silentCheck = nil
+        Learning.save(state)
+        learning = state
+        loadLipModel { $0.checkLipReadiness() }
     }
 
     /// Downloads S1-mini into SilentType itself (no Ollama). Only from a button press.
@@ -268,7 +317,7 @@ final class DictationEngine: ObservableObject {
     }
 
     func removeLipModel() {
-        LipModelPackage.remove()
+        LipModelPackage.main.remove()
         reader = nil
         lipModelReady = false
     }
@@ -300,18 +349,26 @@ final class DictationEngine: ObservableObject {
         learning = state
     }
 
-    private func loadLipModel() {
+    private func loadLipModel(then done: @escaping @MainActor (DictationEngine) -> Void = { _ in }) {
         guard let folder = Self.lipModelFolder() else { return }
+        loadingLips += 1
+        let turn = loadingLips, both = readsFace
         Task.detached(priority: .utility) {
             let personal = Self.personalFolder()
             guard let network = (try? CoreMLLipNetwork(folder: folder, personalEncoder: personal))
                 ?? (try? CoreMLLipNetwork(folder: folder)) else { return }
             let reader = LipReader(network: network, tokens: network.tokens)
+            if both { reader.second = (try? FlareNetwork(folder: Store.modelsFolder)).flatMap { SecondReader($0, first: network.tokens) } }
             await MainActor.run {
+                // A newer load, with other readers, has started since.
+                guard turn == self.loadingLips else { return }
                 self.reader = reader
+                self.secondReaderReady = reader.second != nil
+                if both && reader.second == nil { self.secondReaderProblem = "The second reader couldn't be opened. Remove it and download it again." }
                 self.lipModelReady = true
                 self.redoBrokenChecks()
                 self.notePersonalModel(installed: personal != nil)
+                done(self)
             }
         }
     }
@@ -396,7 +453,7 @@ final class DictationEngine: ObservableObject {
         let wantsCamera = mode != .voice || settings.learnLips
         cameraOn = false
         if wantsCamera && Permission.camera.isGranted {
-            do { try camera.start(deviceID: settings.cameraID); cameraOn = true } catch {
+            do { try camera.start(deviceID: settings.cameraID, face: readsFace); cameraOn = true } catch {
                 if mode == .silent { show(.problem(error.localizedDescription)); return }
             }
         } else if mode == .silent {
@@ -601,7 +658,7 @@ final class DictationEngine: ObservableObject {
                 if !label.isEmpty, !lipsRead || LabelCheck.trusted(label) {
                     clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
                                             label: RulesCleanup.format(label, style: .verbatim), silent: false,
-                                            language: language, startsLate: label != raw[0])?.id
+                                            language: language, startsLate: label != raw[0], face: stored.face)?.id
                 }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
@@ -691,7 +748,7 @@ final class DictationEngine: ObservableObject {
                 var scores: [Double] = []
                 for clip in clips {
                     guard let frames = ClipStore.frames(clip),
-                          let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount) else { continue }
+                          let input = ClipBuilder.clip(fromStored: frames, face: ClipStore.face(clip), count: clip.frameCount) else { continue }
                     // A clip nothing could be read from counts as 0.
                     let best = (try? reader.read(input))?.first?.text ?? ""
                     scores.append(Learning.wordAccuracy(reference: clip.label, hypothesis: best))
@@ -751,7 +808,7 @@ final class DictationEngine: ObservableObject {
             state.lastTuning = result
             Learning.save(state)
             learning = state
-            if result.kept { loadLipModel() }
+            if result.kept { loadLipModel { if $0.secondReaderReady { $0.checkLipReadiness() } } }
         case .failure(let error):
             if !(error is CancellationError) { tuningProblem = error.localizedDescription }
         }

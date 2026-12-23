@@ -15,7 +15,7 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSAccessibilityUsageDescription</key><string>SilentType uses Accessibility only to paste your dictation at the cursor and read the text around it, on this Mac.</string>
     <key>NSAppleEventsUsageDescription</key><string>SilentType pauses Music or Spotify while you dictate and plays it again when you finish, if you turn that on.</string>
-    <key>NSCameraUsageDescription</key><string>SilentType learns and reads your lips while you dictate. Only small grey mouth pictures are kept, on this Mac.</string>
+    <key>NSCameraUsageDescription</key><string>SilentType learns and reads your lips while you dictate. Only small grey pictures of your mouth, and of your face if you add the second lip reader, are kept, on this Mac.</string>
     <key>NSMicrophoneUsageDescription</key><string>SilentType turns your voice into text on this Mac while you dictate. Audio is never saved or sent.</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 SilentType</string>
 </dict>

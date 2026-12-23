@@ -35,17 +35,16 @@ public struct BeamSearch: Sendable {
     private struct Hypothesis {
         var ids: [Int]          // starts with <eos> as the start symbol
         var attention: Float
-        var ctc: CTCPrefixScorer.State
+        var ctc: CTCPrefixScorer.State?
         var score: Float
     }
 
     /// Best readings first. Empty when the clip is too short to read.
     public func run(_ encoded: EncodedClip) throws -> [Result] {
         guard encoded.frames > 0 else { return [] }
-        let scorer = CTCPrefixScorer(logp: encoded.ctc, frames: encoded.frames, vocab: encoded.vocab,
-                                     blank: tokens.blank, eos: tokens.eos)
-        let w = options.ctcWeight
-        var live = [Hypothesis(ids: [tokens.eos], attention: 0, ctc: scorer.initialState(), score: 0)]
+        let scorer = scorer(for: encoded)
+        let w = scorer == nil ? 0 : options.ctcWeight
+        var live = [Hypothesis(ids: [tokens.eos], attention: 0, ctc: scorer?.initialState(), score: 0)]
         var finished: [Hypothesis] = []
         let limit = min(options.maxTokens, encoded.frames)
 
@@ -55,9 +54,9 @@ public struct BeamSearch: Sendable {
             var next: [Hypothesis] = []
             for (h, row) in zip(live, rows) {
                 for token in Self.topIndices(row, count: options.candidatesPerBeam, skipping: tokens.blank) {
-                    let ctc = scorer.extend(h.ctc, with: token)
+                    let ctc = h.ctc.flatMap { scorer?.extend($0, with: token) }
                     let attention = h.attention + row[token]
-                    let score = (1 - w) * attention + w * ctc.prefixScore + options.lengthBonus * Float(step + 1)
+                    let score = (1 - w) * attention + w * (ctc?.prefixScore ?? 0) + options.lengthBonus * Float(step + 1)
                     guard score.isFinite else { continue }
                     next.append(Hypothesis(ids: h.ids + [token], attention: attention, ctc: ctc, score: score))
                 }
@@ -83,6 +82,25 @@ public struct BeamSearch: Sendable {
             if out.count == options.results { break }
         }
         return out
+    }
+
+    /// How well each sentence explains the clip, on the same scale as `Result.score`. `sentences` are
+    /// token ids without the start and end symbols.
+    func score(_ sentences: [[Int]], _ encoded: EncodedClip) throws -> [Float] {
+        let full = sentences.map { [tokens.eos] + $0 + [tokens.eos] }
+        let attention = try network.score(sentences: full, memory: encoded)
+        guard let scorer = scorer(for: encoded) else { return attention }
+        let w = options.ctcWeight
+        return zip(full, attention).map { ids, attention in
+            let ctc = ids.dropFirst().reduce(scorer.initialState()) { scorer.extend($0, with: $1) }.prefixScore
+            return (1 - w) * attention + w * ctc
+        }
+    }
+
+    private func scorer(for encoded: EncodedClip) -> CTCPrefixScorer? {
+        guard !encoded.ctc.isEmpty else { return nil }
+        return CTCPrefixScorer(logp: encoded.ctc, frames: encoded.frames, vocab: encoded.vocab,
+                               blank: tokens.blank, eos: tokens.eos)
     }
 
     static func topIndices(_ row: [Float], count: Int, skipping skip: Int) -> [Int] {

@@ -57,6 +57,7 @@ final class PracticeSession: ObservableObject, Identifiable {
 
     private struct Reading {
         var pixels: [UInt8]
+        var face: [UInt8]?
         var count: Int
     }
 
@@ -124,7 +125,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         }
         MediaControl.begin(silently ? .keep : engine.settings.mediaAction)
         camera.onCrop = { [weak self] crop in Task { @MainActor in self?.receive(crop) } }
-        do { try camera.start(deviceID: engine.settings.cameraID) } catch { phase = .again(.device(error.localizedDescription)) }
+        do { try camera.start(deviceID: engine.settings.cameraID, face: engine.readsFace) } catch { phase = .again(.device(error.localizedDescription)) }
     }
 
     func stop() {
@@ -175,7 +176,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         guard faceShare > 0.6, let frames = clip.resampledFrames() else { phase = .again(.noMouth); return }
         guard frames.count >= ClipStore.frameRange.lowerBound else { phase = .again(.tooShort); return }
         guard frames.count <= ClipStore.frameRange.upperBound else { phase = .again(.tooLong); return }
-        let reading = Reading(pixels: frames.pixels, count: frames.count)
+        let reading = Reading(pixels: frames.pixels, face: frames.face, count: frames.count)
         if silently {
             // Nothing to listen to, so check that you mouthed something, and for long enough to be
             // the whole sentence (0.12 s a word is faster than anyone reads).
@@ -211,7 +212,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         guard let line else { return }
         held = nil
         guard let stored = ClipStore.save(frames: reading.pixels, frameCount: reading.count, label: line.text,
-                                          silent: silently, language: language, practice: true) else {
+                                          silent: silently, language: language, practice: true, face: reading.face) else {
             phase = .again(.notSaved)
             return
         }
@@ -242,7 +243,7 @@ final class PracticeSession: ObservableObject, Identifiable {
         saved -= 1
         seconds -= Double(last.frameCount) / MouthClip.framesPerSecond
         index -= 1
-        if phase == .done { try? camera.start(deviceID: engine.settings.cameraID) }
+        if phase == .done { try? camera.start(deviceID: engine.settings.cameraID, face: engine.readsFace) }
         phase = .ready
     }
 

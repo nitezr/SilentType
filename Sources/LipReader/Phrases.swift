@@ -84,7 +84,8 @@ extension MouthClip {
     func part(_ range: Range<Int>) -> MouthClip {
         guard range != 0..<frameCount else { return self }
         let size = Self.side * Self.side
-        return MouthClip(pixels: Array(pixels[(range.lowerBound * size)..<(range.upperBound * size)]), frameCount: range.count)
+        let part = (range.lowerBound * size)..<(range.upperBound * size)
+        return MouthClip(pixels: Array(pixels[part]), face: face.map { Array($0[part]) }, frameCount: range.count)
     }
 }
 

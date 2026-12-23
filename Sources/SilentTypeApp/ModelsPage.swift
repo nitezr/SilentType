@@ -154,7 +154,7 @@ struct ModelsPage: View {
             if let p = engine.lipDownload {
                 HStack(spacing: 8) {
                     ProgressView(value: p).frame(width: 140)
-                    Text("\(Int(p * Double(LipModelPackage.sizeMB))) of \(LipModelPackage.sizeMB) MB").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                    Text("\(Int(p * Double(LipModelPackage.main.sizeMB))) of \(LipModelPackage.main.sizeMB) MB").font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
                 }
             } else if engine.lipModelReady {
                 LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeLipModel() }
@@ -163,6 +163,20 @@ struct ModelsPage: View {
                     LinkButton(title: "Download", icon: "arrow.down.circle", tint: Theme.violet) { engine.downloadLipModel() }
                     if let e = engine.lipDownloadError { Text(e).font(.caption).foregroundStyle(.red).lineLimit(1) }
                 }
+            }
+        } else if m.id == "flare-large" {
+            if let p = engine.secondReaderDownload {
+                HStack(spacing: 8) {
+                    ProgressView(value: p).frame(width: 140)
+                    Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+            } else if engine.secondReaderInstalled {
+                HStack(spacing: 12) {
+                    Text(engine.readsFace ? "In use" : "Turn it on in Labs").font(.caption).foregroundStyle(engine.readsFace ? Theme.green : .secondary)
+                    LinkButton(title: "Remove", icon: "trash", tint: .red) { engine.removeSecondReader() }
+                }
+            } else {
+                Text("Download it in Labs, under Silent mode").font(.caption).foregroundStyle(.secondary)
             }
         } else if m.kind == .lips {
             Text(engine.learning.adapterInstalled ? "Trained" : "Not trained yet").font(.caption).foregroundStyle(.secondary)
@@ -416,6 +430,7 @@ struct ModelsPage: View {
         case s.voiceModel: return true
         case "auto-avsr-vsr": return engine.lipModelReady
         case "my-lip-adapter": return engine.learning.adapterInstalled
+        case "flare-large": return engine.readsFace
         case "apple-intelligence":
             switch s.cleanup {
             case .appleIntelligence, .automatic: return true
@@ -537,6 +552,7 @@ private struct ModelTile: View {
         case let s where s.hasPrefix("cohere"): return ("circle.hexagongrid.fill", .orange)
         case "apple-speech", "apple-intelligence": return ("apple.logo", .primary)
         case "auto-avsr-vsr": return ("mouth.fill", Theme.pink)
+        case "flare-large": return ("face.dashed", Theme.violet)
         case "my-lip-adapter": return ("person.crop.circle.badge.checkmark", Theme.green)
         case "ollama": return ("shippingbox.fill", .primary)
         case "s1-mini": return ("sparkles", Theme.violet)

@@ -226,13 +226,15 @@ public struct PersonalTraining: Codable, Sendable, Equatable {
     public func save(in folder: URL) throws { try Store.save(self, to: folder.appendingPathComponent("training.json")) }
 }
 
-/// Stores clips on disk: `LipClips/<id>.json` (label) + `<id>.gray` (raw frames).
+/// Stores clips on disk: `LipClips/<id>.json` (label) + `<id>.gray` (raw mouth frames), and
+/// `<id>.face` (the whole face in the same frames) while the second lip reader is on.
 public enum ClipStore {
     /// A clip too short or too long to learn from is skipped.
     public static let frameRange = 12...(25 * 20)
 
     @discardableResult
-    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false, startsLate: Bool = false) -> LipClip? {
+    public static func save(frames: [UInt8], frameCount: Int, label: String, silent: Bool, language: String? = nil, practice: Bool = false,
+                            startsLate: Bool = false, face: [UInt8]? = nil) -> LipClip? {
         let side = LipClip.side
         guard frameRange.contains(frameCount), frames.count == frameCount * side * side,
               !label.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
@@ -246,6 +248,7 @@ public enum ClipStore {
         do {
             try FileManager.default.createDirectory(at: Store.clipsFolder, withIntermediateDirectories: true)
             try Data(frames).write(to: framesURL(clip.id), options: .atomic)
+            if let face, face.count == frames.count { try Data(face).write(to: faceURL(clip.id), options: .atomic) }
             try Store.encoder.encode(clip).write(to: labelURL(clip.id), options: .atomic)
             return clip
         } catch { return nil }
@@ -269,7 +272,7 @@ public enum ClipStore {
 
     public static func delete(_ id: String) {
         // Earlier versions could save AirPods motion next to a clip; it goes with the clip.
-        for url in [framesURL(id), labelURL(id), Store.clipsFolder.appendingPathComponent("\(id).motion")] {
+        for url in [framesURL(id), faceURL(id), labelURL(id), Store.clipsFolder.appendingPathComponent("\(id).motion")] {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -293,6 +296,11 @@ public enum ClipStore {
         (try? Data(contentsOf: framesURL(clip.id))).map { [UInt8]($0) }
     }
 
+    /// The whole face in each frame. nil for clips saved without the second lip reader.
+    public static func face(_ clip: LipClip) -> [UInt8]? {
+        (try? Data(contentsOf: faceURL(clip.id))).map { [UInt8]($0) }
+    }
+
     /// Size on disk in bytes.
     public static var bytes: Int {
         let urls = (try? FileManager.default.contentsOfDirectory(at: Store.clipsFolder, includingPropertiesForKeys: [.fileSizeKey])) ?? []
@@ -305,6 +313,7 @@ public enum ClipStore {
     }
 
     static func framesURL(_ id: String) -> URL { Store.clipsFolder.appendingPathComponent("\(id).gray") }
+    static func faceURL(_ id: String) -> URL { Store.clipsFolder.appendingPathComponent("\(id).face") }
     static func labelURL(_ id: String) -> URL { Store.clipsFolder.appendingPathComponent("\(id).json") }
 }
 

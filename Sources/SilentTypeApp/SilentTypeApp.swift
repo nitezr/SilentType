@@ -31,6 +31,17 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { LipEval.run() }
             return
         }
+        // Development aid: fetches the second lip reader the way Labs does, with no window.
+        if ProcessInfo.processInfo.environment["SILENTTYPE_SECOND_FETCH"] != nil {
+            Task.detached {
+                do {
+                    try await LipModelPackage.second.install { _ in }
+                    print("second reader installed: \(LipModelPackage.second.installed)")
+                } catch { print("second reader: \(error.localizedDescription)") }
+                exit(0)
+            }
+            dispatchMain()
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_TUNE_CHECK"] != nil {
             MainActor.assumeIsolated { TuneCheck.run() }
             return
@@ -471,6 +482,7 @@ enum VoiceScoreCheck {
 
 /// Development aid: scores every saved clip with the lip model and prints one line per clip
 /// (`SILENTTYPE_LIP_EVAL=1`), so we can see which recordings the model reads well.
+/// `SILENTTYPE_LIP_SECOND=1` adds the second reader, if it's downloaded.
 @MainActor
 enum LipEval {
     static func run() {
@@ -479,12 +491,27 @@ enum LipEval {
         let reader = LipReader(network: network, tokens: network.tokens)
         // Scores clips split the way live words are, to compare with reading them whole.
         if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_SPLIT"] != nil { reader.lengths = .live }
+        if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_SECOND"] != nil {
+            let start = Date()
+            guard let flare = try? FlareNetwork(folder: Store.modelsFolder), let second = SecondReader(flare, first: network.tokens) else { print("no second reader"); return }
+            reader.second = second
+            print(String(format: "second reader opened in %.1f s", Date().timeIntervalSince(start)))
+        }
+        var times: [Double] = []
         for clip in ClipStore.all() {
             guard let frames = ClipStore.frames(clip) else { continue }
-            guard let input = ClipBuilder.clip(fromStored: frames, count: clip.frameCount),
-                  let best = (try? reader.read(input))?.first?.text else { continue }
+            let start = Date()
+            guard let input = ClipBuilder.clip(fromStored: frames, face: ClipStore.face(clip), count: clip.frameCount),
+                  let best = autoreleasepool(invoking: { () -> String? in
+                      do { return try reader.read(input).first?.text } catch { print("\(clip.id): \(error)"); return nil }
+                  }) else { continue }
+            times.append(Date().timeIntervalSince(start))
             let score = Learning.wordAccuracy(reference: clip.label, hypothesis: best)
             print(String(format: "%@\t%.2f\t%@\t%@", clip.date.ISO8601Format(), score, clip.label, best))
+        }
+        times.sort()
+        if let longest = times.last {
+            print(String(format: "%d clips, %.2f s typical, %.2f s longest", times.count, times[times.count / 2], longest))
         }
     }
 }

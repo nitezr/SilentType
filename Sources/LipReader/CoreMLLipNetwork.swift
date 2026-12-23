@@ -5,9 +5,11 @@ import Foundation
 public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     public enum LoadError: LocalizedError {
         case missing(String)
+        case invalidNumbers
         public var errorDescription: String? {
             switch self {
             case .missing(let name): return "The lip-reading model file \(name) is missing from the app."
+            case .invalidNumbers: return "The lip-reading model returned invalid numbers."
             }
         }
     }
@@ -39,7 +41,7 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
         tokens = try TokenTable(contentsOf: vocab)
     }
 
-    private static func compiled(_ name: String, in folder: URL) throws -> URL {
+    static func compiled(_ name: String, in folder: URL) throws -> URL {
         let compiled = folder.appendingPathComponent("\(name).mlmodelc")
         if FileManager.default.fileExists(atPath: compiled.path) { return compiled }
         let package = folder.appendingPathComponent("\(name).mlpackage")
@@ -48,13 +50,7 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     }
 
     public func encode(_ clip: MouthClip) throws -> EncodedClip {
-        let side = MouthClip.side
-        let input = try MLMultiArray(shape: [1, NSNumber(value: clip.frameCount), 1,
-                                             NSNumber(value: side), NSNumber(value: side)], dataType: .float32)
-        clip.pixels.withUnsafeBufferPointer { src in
-            let dst = input.dataPointer.bindMemory(to: Float.self, capacity: clip.pixels.count)
-            dst.update(from: src.baseAddress!, count: clip.pixels.count)
-        }
+        let input = try Self.video(clip.pixels, frames: clip.frameCount)
         let features = try MLDictionaryFeatureProvider(dictionary: ["frames": input])
         let out = try encoderLock.withLock { try encoder.prediction(from: features) }
         guard let memory = out.featureValue(for: "memory")?.multiArrayValue,
@@ -67,7 +63,18 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
     }
 
     public func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] {
-        guard let memoryArray = memory.memory as? MLMultiArray, let length = prefixes.first?.count else { return [] }
+        try Self.nextToken(after: prefixes, memory: memory, decoder: decoder, lock: decoderLock)
+    }
+
+    /// One decoder step for a batch of prefixes of the same length.
+    static func nextToken(after prefixes: [[Int]], memory: EncodedClip, decoder: MLModel, lock: NSLock) throws -> [[Float]] {
+        guard let (rows, vocab) = try decode(prefixes, memory: memory, decoder: decoder, lock: lock) else { return [] }
+        return (0..<prefixes.count).map { Array(rows[($0 * vocab)..<(($0 + 1) * vocab)]) }
+    }
+
+    /// The decoder's log-probabilities in one flat array, and the size of the vocabulary.
+    static func decode(_ prefixes: [[Int]], memory: EncodedClip, decoder: MLModel, lock: NSLock) throws -> ([Float], vocab: Int)? {
+        guard let memoryArray = memory.memory as? MLMultiArray, let length = prefixes.first?.count else { return nil }
         let tokens = try MLMultiArray(shape: [NSNumber(value: prefixes.count), NSNumber(value: length)],
                                       dataType: .int32)
         let ptr = tokens.dataPointer.bindMemory(to: Int32.self, capacity: prefixes.count * length)
@@ -75,11 +82,24 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
             for (col, id) in prefix.enumerated() { ptr[row * length + col] = Int32(id) }
         }
         let features = try MLDictionaryFeatureProvider(dictionary: ["tokens": tokens, "memory": memoryArray])
-        let out = try decoderLock.withLock { try decoder.prediction(from: features) }
-        guard let logp = out.featureValue(for: "logp")?.multiArrayValue else { throw LoadError.missing("decoder output") }
-        let vocab = logp.shape[1].intValue
+        let out = try lock.withLock { try decoder.prediction(from: features) }
+        guard let logp = out.featureValue(for: "logp")?.multiArrayValue, let vocab = logp.shape.last?.intValue else {
+            throw LoadError.missing("decoder output")
+        }
         let flat = Self.floats(logp)
-        return (0..<prefixes.count).map { Array(flat[($0 * vocab)..<(($0 + 1) * vocab)]) }
+        // NaN compares false with everything, so it would quietly leave the candidates unranked.
+        guard !flat.contains(where: \.isNaN) else { throw LoadError.invalidNumbers }
+        return (flat, vocab)
+    }
+
+    /// Grey frames as the [1, frames, 1, side, side] array the encoders take.
+    static func video(_ pixels: [Float], frames: Int) throws -> MLMultiArray {
+        let side = NSNumber(value: MouthClip.side)
+        let input = try MLMultiArray(shape: [1, NSNumber(value: frames), 1, side, side], dataType: .float32)
+        pixels.withUnsafeBufferPointer { src in
+            input.dataPointer.bindMemory(to: Float.self, capacity: pixels.count).update(from: src.baseAddress!, count: pixels.count)
+        }
+        return input
     }
 
     /// Copies a multi-array of any float type into a dense Float array, honouring strides.

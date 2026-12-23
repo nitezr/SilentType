@@ -1,21 +1,28 @@
 import Foundation
 
-/// Splits a sentence into the lip model's word pieces: the split with the highest total score,
+/// Splits a sentence into a lip model's word pieces: the split with the highest total score,
 /// the same one SentencePiece picked when the model was trained.
 public struct PieceEncoder: Sendable {
     private let ids: [String: Int]
     private let scores: [Float]
     private let unknown: Int
     private let longest: Int
+    private let lowercase: Bool
 
     /// nil when the vocabulary isn't the one the built-in scores belong to.
     public init?(tokens: TokenTable) {
         let scores = PieceScores.values
         guard tokens.count == scores.count + 2, let unknown = tokens.pieces.firstIndex(of: "<unk>") else { return nil }
-        self.scores = [0] + scores + [0]
+        self.init(pieces: tokens.pieces, scores: [0] + scores + [0], unknown: unknown, lowercase: false)
+    }
+
+    /// For a vocabulary that comes with its own scores. `lowercase` when its pieces are lower case.
+    init(pieces: [String], scores: [Float], unknown: Int, lowercase: Bool) {
+        self.scores = scores
         self.unknown = unknown
-        ids = Dictionary(tokens.pieces.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        longest = tokens.pieces.map(\.count).max() ?? 1
+        self.lowercase = lowercase
+        ids = Dictionary(pieces.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        longest = pieces.map(\.count).max() ?? 1
     }
 
     /// Upper case, with only letters, digits and apostrophes, as in the training text.
@@ -29,7 +36,7 @@ public struct PieceEncoder: Sendable {
 
     /// nil when the sentence has a character the model has never written, or nothing to write.
     public func encode(_ text: String) -> [Int]? {
-        let clean = Self.normalise(text)
+        let upper = Self.normalise(text), clean = lowercase ? upper.lowercased() : upper
         guard !clean.isEmpty else { return nil }
         let chars = Array("▁" + clean.replacingOccurrences(of: " ", with: "▁"))
         // An unknown character costs more than any real piece.
