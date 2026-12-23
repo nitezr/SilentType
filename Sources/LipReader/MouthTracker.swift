@@ -117,6 +117,14 @@ public struct ClipBuilder: Sendable {
         return last.time - first.time
     }
 
+    /// False when the lips stayed about as open the whole time, so nothing was mouthed. Compares the
+    /// 10th and 90th percentile, so one badly tracked frame doesn't count as movement.
+    public var mouthMoved: Bool {
+        let open = crops.map(\.openness).sorted()
+        guard open.count >= 8 else { return false }
+        return open[open.count * 9 / 10] - open[open.count / 10] > 0.05
+    }
+
     /// The full 96×96 crops resampled to 25 fps, as stored for learning.
     public func resampledFrames() -> (pixels: [UInt8], count: Int)? {
         guard let first = crops.first, crops.count >= 2 else { return nil }

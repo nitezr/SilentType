@@ -327,28 +327,28 @@ struct HistoryPage: View {
     }
 }
 
-/// A ring that fills as clips are collected, with the latest lip accuracy inside.
+/// A ring filled to the share of words read right from your lips. It shows the measured score and
+/// not how many dictations are saved, because no number of dictations promises a certain score.
 struct ReadinessRing: View {
-    let clips: Int
     let accuracy: Double?
+    var size: CGFloat = 110
 
     var body: some View {
-        let progress = min(1, Double(clips) / Double(Learning.typicalClipsNeeded))
+        let line = size / 11
         ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: 10)
-            Circle().trim(from: 0, to: progress)
-                .stroke(Theme.accentDiagonal, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+            Circle().stroke(Color.primary.opacity(0.08), lineWidth: line)
+            Circle().trim(from: 0, to: min(1, accuracy ?? 0))
+                .stroke(Theme.accentDiagonal, style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
-                if let accuracy, accuracy > 0 {
-                    Text(LipPercent.text(accuracy)).font(.system(size: 26, weight: .bold, design: .rounded))
-                    Text("lips").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Text("\(clips)").font(.system(size: 26, weight: .bold, design: .rounded))
-                    Text("of \(Learning.typicalClipsNeeded)").font(.caption).foregroundStyle(.secondary)
-                }
+                Text(accuracy.map(LipPercent.text) ?? "\u{2013}")
+                    .font(.system(size: size * (size < 60 ? 0.27 : 0.24), weight: .bold, design: .rounded)).monospacedDigit()
+                if size >= 100 { Text(accuracy == nil ? "not checked" : "read right").font(.caption).foregroundStyle(.secondary) }
             }
         }
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accuracy.map { "\(LipPercent.text($0)) of words read right from your lips" } ?? "Lip reading not checked yet")
     }
 }
 
@@ -370,8 +370,8 @@ struct LearningPage: View {
     @State private var confirmDelete = false
 
     private var tuned: Bool { engine.learning.adapterInstalled }
-    private var needed: Int { Learning.typicalClipsNeeded }
     @State private var untilCheck = 0
+    @State private var untilSilentCheck = SilentCheck.minimum
 
     private func checkedOn(_ check: LipReadiness) -> String {
         guard let n = check.tested else { return "your last \(min(20, check.clips)) dictations" }
@@ -381,10 +381,10 @@ struct LearningPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             HStack(spacing: 20) {
-                ReadinessRing(clips: engine.clipCount, accuracy: nil).frame(width: 110, height: 110)
+                ReadinessRing(accuracy: engine.learning.silentAccuracy)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(engine.clipCount) of \(needed) dictations collected").font(.title2.bold())
-                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it will learn your lips from. Audio is never kept.")
+                    Text("\(engine.clipCount) dictation\(engine.clipCount == 1 ? "" : "s") collected").font(.title2.bold())
+                    Text("Each time you dictate by voice, SilentType keeps a small grey picture of your mouth with what you said. These are the lessons it learns your lips from. More of them help, but how far it gets differs from person to person, so go by the score. Audio is never kept.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -411,10 +411,15 @@ struct LearningPage: View {
                     } else {
                         Text("Not measured yet. It checks itself every 10 dictations, or you can check now.").foregroundStyle(.secondary)
                     }
+                    Divider()
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        Text("When you make no sound").font(Typo.body.weight(.semibold))
+                        Text(silentScore).font(Typo.help).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack {
                         Button(engine.checkingLips ? "Checking…" : "Check now") { engine.checkLipReadiness() }
                             .buttonStyle(QuietButtonStyle())
-                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady || untilCheck > 0)
+                            .disabled(engine.checkingLips || engine.clipCount == 0 || !engine.lipModelReady || (untilCheck > 0 && untilSilentCheck > 0))
                         if !engine.lipModelReady {
                             Text("Download the lip model in Models to check.").font(.caption).foregroundStyle(.secondary)
                         } else if untilCheck > 0 {
@@ -457,9 +462,9 @@ struct LearningPage: View {
                 }
             }
         }
-        .onAppear { engine.refreshLearning(); untilCheck = engine.clipsUntilCheck }
-        .onChange(of: engine.clipCount) { untilCheck = engine.clipsUntilCheck }
-        .onChange(of: engine.learning) { untilCheck = engine.clipsUntilCheck }
+        .onAppear { engine.refreshLearning(); countUntilCheck() }
+        .onChange(of: engine.clipCount) { countUntilCheck() }
+        .onChange(of: engine.learning) { countUntilCheck() }
         .confirmationDialog("Delete all lip clips?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { engine.deleteLipData() }
         } message: {
@@ -467,15 +472,31 @@ struct LearningPage: View {
         }
     }
 
+    private func countUntilCheck() {
+        untilCheck = engine.clipsUntilCheck
+        untilSilentCheck = engine.silentReadingsUntilCheck
+    }
+
+    private var silentScore: String {
+        if let check = engine.learning.silentCheck {
+            return "\(LipPercent.text(check.wordAccuracy)) of your words read right, checked \(check.date.formatted(.relative(presentation: .named))) on \(check.tested) silent readings it never learned from. This is the score to go by before you switch to Silent."
+        }
+        if untilSilentCheck == 0 { return "Not measured yet. Press Check now." }
+        return "Not measured yet. Lips move differently in silence, so the score above can be too hopeful. Do some reading practice with Silently picked to find out."
+    }
+
     private var silentAdvice: String {
-        guard let acc = engine.learning.latest?.wordAccuracy else {
-            return "Silent mode works best after \(needed)–200 dictations. You can try it any time; you decide when it's good enough."
+        guard let acc = engine.learning.silentAccuracy else {
+            return "Wait for a score before you rely on Silent mode. There's no set number of dictations that makes it ready; the score shows how much it gets right."
+        }
+        if engine.learning.silentCheck == nil && acc >= 0.5 {
+            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so do some silent practice to see your real score. You can still try Silent any time."
         }
         let pct = Int((acc * 100).rounded())
         switch acc {
-        case ..<0.4: return "At \(pct)% it will still miss a lot. Keep dictating by voice for now, or try Whisper mode, which uses your voice and lips together."
-        case ..<0.7: return "At \(pct)% short phrases work well, and cleanup fixes many mistakes. Worth a try."
-        default: return "At \(pct)% SilentType reads you well. You're ready to go silent whenever you like."
+        case ..<0.5: return "Not ready yet. At \(pct)% it misses more than half of your words, and cleanup can't make up for that. Keep dictating by voice, or try Whisper mode, which uses your voice and lips together."
+        case ..<0.8: return "At \(pct)% expect mistakes in most sentences. Fine for short notes you'll check, but not yet a replacement for your voice."
+        default: return "At \(pct)% SilentType reads most of what you mouth. Check what it types, and switch whenever you like."
         }
     }
 }
@@ -580,6 +601,9 @@ struct TuningComparison: View {
         var text = "Words read right from lips alone, on the same \(result.sentences) of your dictations. Neither model learned from them. Tuned \(when) on \(result.learnedFrom) others."
         if let previous = result.previous, let now = result.tunedOnSame {
             text += " On the ones your previous model hadn't learned from either, it got \(LipPercent.text(previous)) and this one \(LipPercent.text(now))."
+        }
+        if let silent = result.silent {
+            text += " On \(silent.sentences) silent readings, the general model got \(LipPercent.text(silent.general)) and the new one \(LipPercent.text(silent.tuned))."
         }
         if !result.kept { text += " The new model wasn't better, so SilentType kept the one you had." }
         return text
@@ -951,7 +975,7 @@ struct SettingsPage: View {
                         Toggle("", isOn: binding(\.showPreview)).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()
-                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk. The final text still uses the whole recording.") {
+                    OptionRow(title: "Live preview", help: "Shows your words in the pill while you talk or mouth them. The final text still uses the whole recording.") {
                         Toggle("", isOn: binding(\.liveDraft)).labelsHidden().toggleStyle(.switch)
                     }
                     Divider()

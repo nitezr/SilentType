@@ -71,3 +71,114 @@ final class PieceEncoderTests: XCTestCase {
         XCTAssertEqual(PieceEncoder.normalise("It’s  fine, café 9!"), "IT'S FINE CAF 9")
     }
 }
+
+/// Reads every clip as "hi", and remembers how long each one was.
+private final class CountingNetwork: LipNetwork, @unchecked Sendable {
+    private(set) var lengths: [Int] = []
+    func encode(_ clip: MouthClip) throws -> EncodedClip {
+        lengths.append(clip.frameCount)
+        return try ScriptedNetwork().encode(clip)
+    }
+    func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] {
+        try ScriptedNetwork().nextToken(after: prefixes, memory: memory)
+    }
+}
+
+final class PhraseTests: XCTestCase {
+    private let table = TokenTable(pieces: ["<blank>", "▁H", "I", "<eos>"])
+
+    /// A clip that flickers while the mouth moves and holds still inside `still`.
+    private func clip(_ frames: Int, still: [Range<Int>]) -> MouthClip {
+        let size = MouthClip.side * MouthClip.side
+        var level: Float = 0
+        var pixels: [Float] = []
+        pixels.reserveCapacity(frames * size)
+        for i in 0..<frames {
+            if !still.contains(where: { $0.contains(i) }) { level = i % 2 == 0 ? 1 : 0 }
+            pixels.append(contentsOf: repeatElement(level, count: size))
+        }
+        return MouthClip(pixels: pixels, frameCount: frames)
+    }
+
+    func testCutsInThePausesAndKeepsEveryFrame() {
+        let phrases = PhraseSplitter.phrases(motion: PhraseSplitter.motion(clip(1_100, still: [330..<350, 760..<780])))
+        XCTAssertEqual(phrases.count, 3)
+        XCTAssertTrue((330...350).contains(phrases[0].upperBound), "\(phrases)")
+        XCTAssertTrue((760...780).contains(phrases[1].upperBound), "\(phrases)")
+        XCTAssertEqual(phrases.flatMap { Array($0) }, Array(0..<1_100))
+    }
+
+    func testEveryPhraseFitsTheModel() {
+        for lengths in [PhraseSplitter.Lengths.final, .live] {
+            for extra in [1, 49, 60, 312, 1_800] {
+                let frames = lengths.whole + extra
+                let phrases = PhraseSplitter.phrases(motion: (0..<frames).map { Float($0 % 7) }, lengths: lengths)
+                XCTAssertGreaterThan(phrases.count, 1)
+                XCTAssertTrue(phrases.allSatisfy { (50...lengths.latest).contains($0.count) }, "\(frames): \(phrases)")
+                XCTAssertEqual(phrases.last?.upperBound, frames)
+            }
+        }
+    }
+
+    func testClipsTheModelCanTakeAreReadWhole() throws {
+        let network = CountingNetwork()
+        XCTAssertEqual(try LipReader(network: network, tokens: table).read(clip(500, still: [240..<260])).first?.text, "hi")
+        XCTAssertEqual(network.lengths, [500])
+    }
+
+    func testLongClipsAreReadPhraseByPhrase() throws {
+        let network = CountingNetwork()
+        let best = try LipReader(network: network, tokens: table).read(clip(1_100, still: [330..<350, 760..<780])).first
+        XCTAssertEqual(best?.text, "hi hi hi")
+        XCTAssertEqual(network.lengths.reduce(0, +), 1_100)
+    }
+
+    func testAStillMouthIsNotRead() throws {
+        let network = CountingNetwork()
+        let best = try LipReader(network: network, tokens: table).read(clip(1_100, still: [240..<1_100])).first
+        XCTAssertEqual(best?.text, "hi")
+    }
+
+    func testEachReadingJoinsThePhrases() {
+        func result(_ text: String) -> BeamSearch.Result { .init(tokens: [1], text: text, score: -1) }
+        let joined = LipReader.join([[result("send it"), result("tend it")], [], [result("today")]], limit: 5)
+        XCTAssertEqual(joined.map(\.text), ["send it today", "tend it today"])
+        XCTAssertEqual(LipReader.join([[], []], limit: 5), [])
+    }
+
+    func testLiveWordsReadFinishedPhrasesOnce() throws {
+        let network = CountingNetwork()
+        let reader = LipReader(network: network, tokens: table)
+        var draft = LipDraft()
+        let long = clip(380, still: [180..<200])
+        XCTAssertEqual(try draft.update(long.part(0..<5), reader: reader), "")
+        XCTAssertEqual(try draft.update(long.part(0..<360), reader: reader), "hi hi")
+        XCTAssertEqual(network.lengths.count, 2)
+        XCTAssertEqual(try draft.update(long, reader: reader), "hi hi")
+        XCTAssertEqual(network.lengths.count, 3, "only the phrase still being mouthed is read again")
+    }
+
+    func testStoppingEndsARead() async {
+        let reader = LipReader(network: CountingNetwork(), tokens: table), input = clip(60, still: [])
+        let task = Task { () -> Bool in
+            while !Task.isCancelled { await Task.yield() }
+            do { _ = try reader.read(input); return false } catch { return error is CancellationError }
+        }
+        task.cancel()
+        let stopped = await task.value
+        XCTAssertTrue(stopped)
+    }
+}
+
+final class ClipBuilderTests: XCTestCase {
+    func testTellsMouthingFromAStillMouth() {
+        func moved(_ openness: (Int) -> Float) -> Bool {
+            var clip = ClipBuilder()
+            for i in 0..<60 { clip.add(MouthCrop(time: Double(i) / 30, pixels: [], openness: openness(i))) }
+            return clip.mouthMoved
+        }
+        XCTAssertTrue(moved { 0.4 + 0.12 * sin(Float($0) / 3) })
+        XCTAssertFalse(moved { 0.4 + 0.01 * sin(Float($0) / 3) })
+        XCTAssertFalse(moved { $0 == 30 ? 0.9 : 0.4 }, "one bad frame isn't movement")
+    }
+}
