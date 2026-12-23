@@ -1,7 +1,7 @@
 """Convert FLARE Large, the optional second lip reader, to two Core ML models.
 
   FlareEncoder.mlpackage   lips and face [1, T, 1, 88, 88], hasface [1]  ->  memory [1, T, 768]
-  FlareDecoder.mlpackage   tokens [B, L] + memory                        ->  next-token log-probs [B, V]
+  FlareDecoder.mlpackage   tokens [B, L] + memory                        ->  log-probs after every token [B, L, V]
   flare-vocab.txt          one "piece<tab>score" per line, in token order
 
 FLARE reads the mouth and the whole face. With hasface = 0 it reads the mouth alone, which is how
@@ -88,25 +88,33 @@ class Encoder(torch.nn.Module):
         return x
 
 
+def attend(a, q, k, v, bias=None):
+    """Attention by hand. The keys and values may hold one clip for a whole batch of sentences. The
+    converter's own causal mask uses minus infinity, which gives NaN on the GPU."""
+    w = q @ k.transpose(-1, -2) * q.shape[-1] ** -0.5
+    x = torch.softmax(w if bias is None else w + bias, -1) @ v
+    b, heads, n, size = x.shape
+    return a.out_proj(x.transpose(1, 2).reshape(b, n, heads * size))
+
+
 class Decoder(torch.nn.Module):
+    """Scores after every token, so that a whole sentence needs one call."""
+
     def __init__(self, decoder):
         super().__init__()
         self.decoder = decoder
+        self.register_buffer("bias", torch.triu(torch.full((MAX_TOKENS + 1, MAX_TOKENS + 1), -1e4), 1))
 
     def forward(self, tokens, memory):
-        d, (b, n) = self.decoder, tokens.shape
+        d, n = self.decoder, tokens.shape[1]
         x = d.embed_tokens(tokens.long()) + d.positions[2:2 + n]
-        mask = torch.tril(torch.ones(n, n, dtype=torch.bool))
-        memory = memory.expand(b, -1, -1)
         for layer in d.layers:
-            h = layer.self_attn_layer_norm(x)
-            a = layer.self_attn
-            x = x + a(a.q_proj(h), a.heads(a.k_proj(h)), a.heads(a.v_proj(h)), mask=mask)
-            h = layer.encoder_attn_layer_norm(x)
-            a = layer.encoder_attn
-            x = x + a(a.q_proj(h), a.heads(a.k_proj(memory)), a.heads(a.v_proj(memory)))
+            a, h = layer.self_attn, layer.self_attn_layer_norm(x)
+            x = x + attend(a, a.heads(a.q_proj(h)), a.heads(a.k_proj(h)), a.heads(a.v_proj(h)), self.bias[:n, :n])
+            a, h = layer.encoder_attn, layer.encoder_attn_layer_norm(x)
+            x = x + attend(a, a.heads(a.q_proj(h)), a.heads(a.k_proj(memory)), a.heads(a.v_proj(memory)))
             x = x + layer.fc2(F.relu(layer.fc1(layer.final_layer_norm(x))))
-        return torch.log_softmax(d.layer_norm(x[:, -1]) @ d.embed_tokens.weight.t(), dim=-1)
+        return torch.log_softmax(d.layer_norm(x) @ d.embed_tokens.weight.t(), dim=-1)
 
 
 def load(port: Path, weights: Path):
@@ -165,7 +173,7 @@ def main():
     tokens = torch.full((4, 3), vocab - 1, dtype=torch.int32)
     convert(decoder, {"tokens": tokens, "memory": torch.randn(1, t, 768)},
             {"tokens": {0: beam, 1: length}, "memory": {1: clip}}, ["logp"], args.out / "FlareDecoder.mlpackage",
-            "Token prefix plus encoder memory to next-token log-probabilities", author, licence)
+            "Tokens plus encoder memory to log-probabilities after every token", author, licence)
 
 
 if __name__ == "__main__":

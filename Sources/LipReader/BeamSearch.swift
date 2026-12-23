@@ -84,24 +84,11 @@ public struct BeamSearch: Sendable {
         return out
     }
 
-    /// The exported decoders take this many prefixes at once.
-    static let largestBatch = 16
-
     /// How well each sentence explains the clip, on the same scale as `Result.score`. `sentences` are
     /// token ids without the start and end symbols.
     func score(_ sentences: [[Int]], _ encoded: EncodedClip) throws -> [Float] {
         let full = sentences.map { [tokens.eos] + $0 + [tokens.eos] }
-        var attention = [Float](repeating: 0, count: full.count)
-        for length in 1..<max(1, full.map(\.count).max() ?? 0) {
-            try Task.checkCancellation()
-            // Shorter sentences drop out as they end, so every prefix in a call is the same length.
-            let going = full.indices.filter { full[$0].count > length }
-            for start in stride(from: 0, to: going.count, by: Self.largestBatch) {
-                let batch = going[start..<min(start + Self.largestBatch, going.count)]
-                let rows = try network.nextToken(after: batch.map { Array(full[$0].prefix(length)) }, memory: encoded)
-                for (i, row) in zip(batch, rows) { attention[i] += row[full[i][length]] }
-            }
-        }
+        let attention = try network.score(sentences: full, memory: encoded)
         guard let scorer = scorer(for: encoded) else { return attention }
         let w = options.ctcWeight
         return zip(full, attention).map { ids, attention in

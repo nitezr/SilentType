@@ -13,8 +13,8 @@ public final class FlareNetwork: LipNetwork, @unchecked Sendable {
     public let vocabulary: FlareVocabulary
 
     public init(folder: URL) throws {
-        // CPU only. 16-bit encoders overflow off the CPU, and on the GPU this decoder returns NaN for
-        // every token (checked on an M5).
+        // CPU only. 16-bit encoders overflow off the CPU, and the decoder is no
+        // faster on the GPU (checked on an M5).
         let config = MLModelConfiguration()
         config.computeUnits = .cpuOnly
         encoder = try MLModel(contentsOf: try CoreMLLipNetwork.compiled("FlareEncoder", in: folder), configuration: config)
@@ -37,8 +37,29 @@ public final class FlareNetwork: LipNetwork, @unchecked Sendable {
         return EncodedClip(frames: clip.frameCount, vocab: vocabulary.tokens.count, ctc: [], memory: memory)
     }
 
+    /// The decoder gives scores after every token. The last ones are for the next token.
     public func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]] {
-        try CoreMLLipNetwork.nextToken(after: prefixes, memory: memory, decoder: decoder, lock: decoderLock)
+        guard let (flat, vocab) = try CoreMLLipNetwork.decode(prefixes, memory: memory, decoder: decoder, lock: decoderLock) else { return [] }
+        let length = prefixes[0].count
+        return prefixes.indices.map { row in
+            let start = (row * length + length - 1) * vocab
+            return Array(flat[start..<(start + vocab)])
+        }
+    }
+
+    public func score(sentences: [[Int]], memory: EncodedClip) throws -> [Float] {
+        try stride(from: 0, to: sentences.count, by: Self.largestBatch).flatMap { start -> [Float] in
+            let batch = sentences[start..<min(start + Self.largestBatch, sentences.count)]
+            let length = (batch.map(\.count).max() ?? 1) - 1
+            // Filling up short sentences is safe: no token sees the ones after it.
+            let inputs = batch.map { s in Array(s.dropLast()) + [Int](repeating: s[0], count: length + 1 - s.count) }
+            guard length > 0, let (flat, vocab) = try CoreMLLipNetwork.decode(inputs, memory: memory, decoder: decoder, lock: decoderLock) else {
+                return batch.map { _ in 0 }
+            }
+            return batch.enumerated().map { row, s in
+                (1..<s.count).reduce(Float(0)) { $0 + flat[(row * length + $1 - 1) * vocab + s[$1]] }
+            }
+        }
     }
 }
 

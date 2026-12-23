@@ -68,7 +68,13 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
 
     /// One decoder step for a batch of prefixes of the same length.
     static func nextToken(after prefixes: [[Int]], memory: EncodedClip, decoder: MLModel, lock: NSLock) throws -> [[Float]] {
-        guard let memoryArray = memory.memory as? MLMultiArray, let length = prefixes.first?.count else { return [] }
+        guard let (rows, vocab) = try decode(prefixes, memory: memory, decoder: decoder, lock: lock) else { return [] }
+        return (0..<prefixes.count).map { Array(rows[($0 * vocab)..<(($0 + 1) * vocab)]) }
+    }
+
+    /// The decoder's log-probabilities in one flat array, and the size of the vocabulary.
+    static func decode(_ prefixes: [[Int]], memory: EncodedClip, decoder: MLModel, lock: NSLock) throws -> ([Float], vocab: Int)? {
+        guard let memoryArray = memory.memory as? MLMultiArray, let length = prefixes.first?.count else { return nil }
         let tokens = try MLMultiArray(shape: [NSNumber(value: prefixes.count), NSNumber(value: length)],
                                       dataType: .int32)
         let ptr = tokens.dataPointer.bindMemory(to: Int32.self, capacity: prefixes.count * length)
@@ -77,12 +83,13 @@ public final class CoreMLLipNetwork: LipNetwork, @unchecked Sendable {
         }
         let features = try MLDictionaryFeatureProvider(dictionary: ["tokens": tokens, "memory": memoryArray])
         let out = try lock.withLock { try decoder.prediction(from: features) }
-        guard let logp = out.featureValue(for: "logp")?.multiArrayValue else { throw LoadError.missing("decoder output") }
-        let vocab = logp.shape[1].intValue
+        guard let logp = out.featureValue(for: "logp")?.multiArrayValue, let vocab = logp.shape.last?.intValue else {
+            throw LoadError.missing("decoder output")
+        }
         let flat = Self.floats(logp)
         // NaN compares false with everything, so it would quietly leave the candidates unranked.
         guard !flat.contains(where: \.isNaN) else { throw LoadError.invalidNumbers }
-        return (0..<prefixes.count).map { Array(flat[($0 * vocab)..<(($0 + 1) * vocab)]) }
+        return (flat, vocab)
     }
 
     /// Grey frames as the [1, frames, 1, side, side] array the encoders take.

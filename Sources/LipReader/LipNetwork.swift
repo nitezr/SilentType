@@ -45,4 +45,27 @@ public protocol LipNetwork: Sendable {
     func encode(_ clip: MouthClip) throws -> EncodedClip
     /// Log-probabilities of the next token after each prefix, one row of `vocab` per prefix.
     func nextToken(after prefixes: [[Int]], memory: EncodedClip) throws -> [[Float]]
+    /// The log-probability of each sentence's tokens given the ones before. Sentences include the start
+    /// and end symbols. Networks that score every position at once do this in one call.
+    func score(sentences: [[Int]], memory: EncodedClip) throws -> [Float]
+}
+
+extension LipNetwork {
+    /// The exported decoders take this many prefixes at once.
+    static var largestBatch: Int { 16 }
+
+    public func score(sentences: [[Int]], memory: EncodedClip) throws -> [Float] {
+        var total = [Float](repeating: 0, count: sentences.count)
+        for length in 1..<max(1, sentences.map(\.count).max() ?? 0) {
+            try Task.checkCancellation()
+            // Shorter sentences drop out as they end, so every prefix in a call is the same length.
+            let going = sentences.indices.filter { sentences[$0].count > length }
+            for start in stride(from: 0, to: going.count, by: Self.largestBatch) {
+                let batch = going[start..<min(start + Self.largestBatch, going.count)]
+                let rows = try nextToken(after: batch.map { Array(sentences[$0].prefix(length)) }, memory: memory)
+                for (i, row) in zip(batch, rows) { total[i] += row[sentences[i][length]] }
+            }
+        }
+        return total
+    }
 }

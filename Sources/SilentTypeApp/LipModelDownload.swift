@@ -22,7 +22,7 @@ struct LipModelPackage: Sendable {
     /// FLARE Large, the optional second reader.
     static let second = LipModelPackage(
         url: URL(string: "https://github.com/nitezr/SilentType/releases/download/lip-model-flare-v1/SilentType-FLARE-v1.zip")!,
-        sha256: "665527a4c05fe38b0325272ff2027ac5ab03420b0c8d279864ab9127877a60b3", sizeMB: 351, items: FlareNetwork.files)
+        sha256: "a6043fbb46d1fe7db789fb8f0d2e75b401617d738787166a2c5f966363d21a44", sizeMB: 351, items: FlareNetwork.files)
 
     var installed: Bool {
         items.allSatisfy { FileManager.default.fileExists(atPath: Store.modelsFolder.appendingPathComponent($0).path) }

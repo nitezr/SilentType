@@ -58,13 +58,23 @@ public final class LipReader: @unchecked Sendable {
             return (r.text, a, b)
         }
         guard !candidates.isEmpty else { return Array(first.prefix(options.results)) }
-        let a = try mine.score(candidates.map(\.mine), encoded)
-        let b = try theirs.score(candidates.map(\.theirs), encodedAgain)
+        let a = try Self.scores(candidates.map(\.mine), found: first, mine, encoded)
+        let b = try Self.scores(candidates.map(\.theirs), found: other, theirs, encodedAgain)
         let w = SecondReader.firstWeight
         return candidates.indices
             .map { BeamSearch.Result(tokens: candidates[$0].mine, text: candidates[$0].text, score: w * a[$0] + (1 - w) * b[$0]) }
             .sorted { $0.score > $1.score }
             .prefix(options.results).map { $0 }
+    }
+
+    /// Scores for `sentences`, reusing the ones the search already worked out.
+    private static func scores(_ sentences: [[Int]], found: [BeamSearch.Result], _ search: BeamSearch, _ encoded: EncodedClip) throws -> [Float] {
+        let eos = search.tokens.eos
+        var known: [[Int]: Float] = [:]
+        for r in found where r.tokens.last == eos { known[Array(r.tokens.dropLast())] = r.score }
+        let rest = sentences.filter { known[$0] == nil }
+        for (s, score) in zip(rest, try search.score(rest, encoded)) { known[s] = score }
+        return sentences.map { known[$0] ?? -.infinity }
     }
 
     /// The first reader alone: for live words, and for everything when there is no second one.
