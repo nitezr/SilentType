@@ -251,12 +251,6 @@ public enum ClipStore {
         } catch { return nil }
     }
 
-    /// Saves AirPods head motion recorded with a clip as `<id>.motion` (JSON).
-    public static func saveMotion<T: Encodable>(_ samples: [T], for id: String) {
-        guard !samples.isEmpty else { return }
-        try? JSONEncoder().encode(samples).write(to: Store.clipsFolder.appendingPathComponent("\(id).motion"), options: .atomic)
-    }
-
     public static func relabel(_ id: String, to label: String) {
         // The full sentence has words this clip's video doesn't show.
         guard var clip = Store.load(LipClip.self, from: labelURL(id)), clip.startsLate != true else { return }
@@ -274,6 +268,7 @@ public enum ClipStore {
     }
 
     public static func delete(_ id: String) {
+        // Earlier versions could save AirPods motion next to a clip; it goes with the clip.
         for url in [framesURL(id), labelURL(id), Store.clipsFolder.appendingPathComponent("\(id).motion")] {
             try? FileManager.default.removeItem(at: url)
         }
@@ -284,15 +279,6 @@ public enum ClipStore {
         return urls.filter { $0.pathExtension == "json" }
             .compactMap { Store.load(LipClip.self, from: $0) }
             .sorted { $0.date < $1.date }
-    }
-
-    /// Clips that also have AirPods motion saved next to them.
-    public static var motionCount: Int {
-        ((try? FileManager.default.contentsOfDirectory(atPath: Store.clipsFolder.path)) ?? []).filter { $0.hasSuffix(".motion") }.count
-    }
-
-    public static func hasMotion(_ id: String) -> Bool {
-        FileManager.default.fileExists(atPath: Store.clipsFolder.appendingPathComponent("\(id).motion").path)
     }
 
     public static func hasClip(_ id: String) -> Bool {

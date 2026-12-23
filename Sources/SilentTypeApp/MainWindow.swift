@@ -5,7 +5,7 @@ import SwiftUI
 /// The main window: a sidebar with everything SilentType does.
 struct MainWindow: View {
     enum Page: String, CaseIterable, Identifiable {
-        case home, history, models, writing, vocabulary, settings, labs, learning, airpods
+        case home, history, models, writing, vocabulary, settings, labs, learning
         var id: String { rawValue }
 
         var title: String {
@@ -14,7 +14,6 @@ struct MainWindow: View {
             case .history: return "History"
             case .models: return "Models"
             case .learning: return "Lip learning"
-            case .airpods: return "Motion learning"
             case .labs: return "Labs"
             case .vocabulary: return "Vocabulary"
             case .writing: return "Writing style"
@@ -28,7 +27,6 @@ struct MainWindow: View {
             case .history: return "clock.arrow.circlepath"
             case .models: return "cpu"
             case .learning: return "mouth"
-            case .airpods: return "airpodspro"
             case .labs: return "flask"
             case .vocabulary: return "character.book.closed"
             case .writing: return "text.alignleft"
@@ -44,7 +42,6 @@ struct MainWindow: View {
             case .writing: return "How SilentType formats and tidies what you say."
             case .vocabulary: return nil
             case .learning: return nil
-            case .airpods: return nil
             case .labs: return "Experiments that aren't reliable yet. Voice dictation doesn't depend on them."
             case .settings: return nil
             case .home: return nil
@@ -54,7 +51,7 @@ struct MainWindow: View {
         static let main: [Page] = [.home, .history, .models, .writing, .vocabulary, .settings, .labs]
 
         /// The sidebar row this page belongs to. Experiments open from Labs.
-        var sidebar: Page { self == .learning || self == .airpods ? .labs : self }
+        var sidebar: Page { self == .learning ? .labs : self }
     }
 
     @ObservedObject var engine: DictationEngine
@@ -88,7 +85,6 @@ struct MainWindow: View {
                     case .history: HistoryPage(engine: engine)
                     case .models: ModelsPage(engine: engine)
                     case .learning: LearningPage(engine: engine)
-                    case .airpods: AirPodsPage(engine: engine)
                     case .labs: LabsPage(engine: engine, go: { page = $0 })
                     case .vocabulary: VocabularyView(embedded: true)
                     case .writing: WritingPage(engine: engine)
@@ -287,9 +283,6 @@ struct HistoryPage: View {
                             }
                             if let id = d.clipID, ClipStore.hasClip(id) {
                                 Image(systemName: "mouth").font(.caption).foregroundStyle(.secondary).help("Mouth clip saved for lip learning")
-                                if ClipStore.hasMotion(id) {
-                                    Image(systemName: "airpodspro").font(.caption).foregroundStyle(.secondary).help("AirPods motion saved too")
-                                }
                             }
                             Text(d.app ?? "").font(.caption).foregroundStyle(.secondary)
                             Text(d.date.formatted(.dateTime.month(.abbreviated).day().hour().minute())).font(.caption).foregroundStyle(.secondary)
@@ -384,7 +377,7 @@ struct SilentSwitch: View {
     }
 }
 
-/// Everything about lips and motion lives here until a test on silent sentences shows it works.
+/// Everything about lips lives here until a test on silent sentences shows it works.
 struct LabsPage: View {
     @ObservedObject var engine: DictationEngine
     let go: (MainWindow.Page) -> Void
@@ -405,14 +398,6 @@ struct LabsPage: View {
                 }
             }
             if engine.settings.silentLab { SilentSwitch(engine: engine) }
-            VStack(alignment: .leading, spacing: Space.s) {
-                SectionTitle(title: "AirPods motion", detail: "Records how AirPods move while you talk. SilentType can't read words from it.")
-                Card(rows: true) {
-                    OptionRow(title: "Motion learning", help: "See live motion and choose whether to record it.") {
-                        Button("Open") { go(.airpods) }.buttonStyle(QuietButtonStyle())
-                    }
-                }
-            }
         }
         .onAppear { engine.refreshLearning() }
     }
@@ -1695,8 +1680,7 @@ struct DictationCompare: View {
 
             HStack {
                 if let id = d.clipID, ClipStore.hasClip(id) {
-                    Label(ClipStore.hasMotion(id) ? "Mouth clip and AirPods motion saved for learning" : "Mouth clip saved for learning",
-                          systemImage: "mouth").font(.caption).foregroundStyle(.secondary)
+                    Label("Mouth clip saved for learning", systemImage: "mouth").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Delete", role: .destructive, action: delete)
