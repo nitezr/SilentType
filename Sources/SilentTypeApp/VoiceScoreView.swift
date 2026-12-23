@@ -225,24 +225,25 @@ final class VoiceScoreSession: ObservableObject, Identifiable {
             let current = await engine.voiceModel(for: language) ?? engine.settings.voiceModel
             var models = [VoiceScore.Model(id: current, readings: readings.map { ($0.reading.sentence, $0.heard) })]
             let vocabulary = Vocabulary.load()
-            // Saved after every model, so closing early keeps the scores so far.
-            func keep() {
-                let result = VoiceScore(date: Date(), sentences: readings.count, models: models)
-                try? result.save()
-                score = result
-            }
-            keep()
+            keep(models, sentences: readings.count)
             for m in ModelCatalog.voice where m.available && m.id != current && installed.contains(m.id) {
                 guard !Task.isCancelled else { return }
                 phase = .comparing(m.name)
                 if let s = await VoiceScorer.score(readings.map { $0.reading }, model: m.id, language: language, vocabulary: vocabulary) {
                     models.append(s)
-                    keep()
+                    keep(models, sentences: readings.count)
                 }
             }
             guard open, !Task.isCancelled else { return }
             phase = .done
         }
+    }
+
+    /// Saved after every model, so closing early keeps the scores so far.
+    private func keep(_ models: [VoiceScore.Model], sentences: Int) {
+        let result = VoiceScore(date: Date(), sentences: sentences, models: models)
+        try? result.save()
+        score = result
     }
 }
 
