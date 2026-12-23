@@ -93,7 +93,9 @@ public struct PracticeWriter: Sendable {
     /// Your own name is left out, since you wouldn't talk about yourself by name.
     static func unsaid(_ terms: [String], dictations: [String], practised: [String], owner: String = NSFullUserName()) -> [String] {
         let said = dictations.joined(separator: " ")
-        let own = Set(Learning.words(owner))
+        let name = Set(Learning.words(owner))
+        // The Mac may only know your first name. A full name in your vocabulary gives the rest.
+        let own = terms.map { Set(Learning.words($0)) }.filter { !name.isDisjoint(with: $0) }.reduce(name) { $0.union($1) }
         return Array(PracticeBuilder.leastPractised(terms, practised: practised)
             .filter { $0.first?.isUppercase == true && !PracticeBuilder.contains(said, $0) && own.isDisjoint(with: Learning.words($0)) }
             .prefix(40))
