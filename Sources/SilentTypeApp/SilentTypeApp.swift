@@ -11,6 +11,10 @@ enum SilentTypeMain {
             MainActor.assumeIsolated { PillSnapshots.render(to: URL(fileURLWithPath: dir)) }
             return
         }
+        if let folder = ProcessInfo.processInfo.environment["SILENTTYPE_HEAR"] {
+            Task.detached { await HearCheck.run(folder) }
+            dispatchMain()
+        }
         if ProcessInfo.processInfo.environment["SILENTTYPE_LIP_EVAL"] != nil {
             MainActor.assumeIsolated { LipEval.run() }
             return
@@ -329,6 +333,26 @@ enum PillSnapshots {
     }
 }
 
+
+/// Development aid: transcribes every audio file in a folder (`SILENTTYPE_HEAR=<folder>`) with the
+/// chosen voice model, as heard at first and after the wrong-language check.
+enum HearCheck {
+    static func run(_ folder: String) async {
+        let settings = Settings.load()
+        let speech = SpeechEngine()
+        await speech.prepare(model: settings.voiceModel, language: settings.primaryLanguage)
+        print("model \(await speech.activeModel ?? "none"), language \(settings.primaryLanguage)")
+        let files = (try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: folder), includingPropertiesForKeys: nil)) ?? []
+        for file in files.sorted(by: { $0.path < $1.path }) {
+            guard let samples = try? AudioRecorder.load(file) else { continue }
+            let first = (try? await speech.transcribe(samples)) ?? "failed"
+            let start = Date()
+            let heard = (try? await speech.hear(samples)) ?? "failed"
+            print("\(file.lastPathComponent)\n   first: \(first)\n   typed: \(heard)  (\(String(format: "%.2f", Date().timeIntervalSince(start))) s)")
+        }
+        exit(0)
+    }
+}
 
 /// Development aid: scores every saved clip with the lip model and prints one line per clip
 /// (`SILENTTYPE_LIP_EVAL=1`), so we can see which recordings the model reads well.

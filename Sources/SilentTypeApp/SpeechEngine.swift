@@ -144,6 +144,37 @@ actor SpeechEngine {
         return a
     }
 
+    /// Like `transcribe`, but never answers in a language you didn't pick. Models that know many
+    /// languages guess the language from the sound, and with a whisper or a noisy start they can
+    /// guess wrong and write made-up German or Polish. Returns "" when nothing sensible was heard.
+    func hear(_ samples: [Float], language: String? = nil) async throws -> String {
+        let language = language ?? mainLanguage
+        let first = try await transcribe(samples, language: language)
+        guard !first.isEmpty, await knowsOtherLanguages(language), !matches(first, language) else { return first }
+        // Apple's speech listens for one language only. Use it when macOS already has it.
+        if #available(macOS 26, *), await AppleSpeech.isInstalled(language),
+           let again = try? await otherAppleSpeech(language).transcribe(samples), !again.isEmpty, matches(again, language) {
+            return again
+        }
+        // Otherwise listen again without the opening, where the wrong guess is made.
+        for skip in [0.3, 0.6, 1.0] {
+            let rest = Array(samples.dropFirst(Int(skip * 16_000)))
+            guard rest.count >= 16_000 else { break }
+            if let again = try? await transcribe(rest, language: language), !again.isEmpty, matches(again, language) { return again }
+        }
+        return ""
+    }
+
+    /// True when the text could be in the language, leaving your own names out of it.
+    func matches(_ text: String, _ language: String) -> Bool {
+        LabelCheck.matches(text, language: language, ignoring: vocabulary)
+    }
+
+    private func knowsOtherLanguages(_ language: String) async -> Bool {
+        guard case .model(let id) = await route(for: language) else { return false }
+        return (Languages.voiceCoverage[id]?.count ?? 1) > 1
+    }
+
     /// 16 kHz mono samples in, text out, in the given language (your main language when nil).
     func transcribe(_ samples: [Float], language: String? = nil) async throws -> String {
         guard samples.count >= 16_000 / 4 else { return "" }

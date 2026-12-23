@@ -77,6 +77,7 @@ struct OverlayView: View {
         case .listening:
             if !engine.draft.isEmpty { label = engine.draft }
             else if silent { label = "Mouth your words…" }
+            else if engine.settings.inputMode == .hybrid { label = "Speak softly…" }
             else if engine.activeLanguage != engine.settings.primaryLanguage { label = "Listening in \(Languages.name(engine.activeLanguage))\u{2026}" }
             else if engine.handsFree { label = "Hands-free · tap \(engine.settings.dictationKeyLabel) to finish" }
         case .typed(let text): label = engine.cleanupNote ?? text
@@ -85,7 +86,7 @@ struct OverlayView: View {
         }
         return PillState(phase: engine.phase, level: engine.level, label: label, mouth: engine.mouth,
                          watchingLips: silent || engine.settings.learnLips, faceVisible: engine.faceVisible,
-                         silent: silent, warned: engine.cleanupNote != nil,
+                         silent: silent, mode: engine.settings.inputMode, warned: engine.cleanupNote != nil,
                          handsFree: engine.handsFree, keyLabel: engine.settings.dictationKeyLabel)
     }
 }
@@ -99,6 +100,7 @@ struct PillState {
     var watchingLips: Bool
     var faceVisible: Bool
     var silent: Bool
+    var mode: InputMode = .voice
     var warned: Bool
     var handsFree: Bool
     var keyLabel: String
@@ -205,6 +207,7 @@ struct PillView: View {
             HStack(spacing: 7) {
                 symbol(meterWidth: 2.5).scaleEffect(0.8)
                 if state.listening && state.watchingLips { faceDot }
+                modeName
                 controls(always: false).scaleEffect(0.85)
             }
             .padding(.horizontal, 10)
@@ -261,6 +264,7 @@ struct PillView: View {
                     .truncationMode(state.listening ? .head : .tail)
                     .frame(maxWidth: 300, alignment: .leading)
             }
+            if !words { modeName }
             controls(always: words)
         }
         .padding(.leading, state.listening ? 5 : 14)
@@ -302,6 +306,15 @@ struct PillView: View {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(Theme.amber)
         case .idle:
             EmptyView()
+        }
+    }
+
+    /// Names the mode on the styles without words, so Whisper is never mistaken for Silent.
+    @ViewBuilder private var modeName: some View {
+        if state.listening && state.mode != .voice {
+            Text(state.mode.label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.75))
         }
     }
 

@@ -26,7 +26,8 @@ enum LipGuard {
             if joined.contains(where: { $0.count >= 3 && seen.contains($0) }) { continue }
             invented += 1
         }
-        return invented < 2 || invented * 5 <= checked * 2
+        // One odd word is fine in a sentence, but not when it's most of what was written.
+        return invented == 0 || (invented == 1 && checked >= 3) || invented * 5 <= checked * 2
     }
 
     private static func shapes(_ words: [String]) -> [String] {

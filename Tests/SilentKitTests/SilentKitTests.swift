@@ -533,6 +533,7 @@ final class LipGuardTests: XCTestCase {
         XCTAssertFalse(LipGuard.supports("I'm sorry, but I can't help with that request.", guesses: guesses))
         XCTAssertFalse(LipGuard.supports("The quarterly report shows strong revenue growth.", guesses: guesses))
         XCTAssertFalse(LipGuard.supports("Push the changes to GitHub, then open a pull request and ask the team for a review.", guesses: guesses))
+        XCTAssertFalse(LipGuard.supports("I Ankita.", guesses: ["i don't know", "i don't know what to say"]))
         XCTAssertFalse(LipGuard.supports("Yes.", guesses: ["can you send the invoice to the client before friday"]))
     }
 
@@ -556,6 +557,16 @@ final class LabelCheckTests: XCTestCase {
     }
 
     #if canImport(NaturalLanguage)
+    func testCatchesSpeechInTheWrongLanguage() {
+        for text in ["Ken Juji acting jetzt zwei Freitag unter Ort.", "Den News hatte die Disney Black Friday afternoon.",
+                     "Negolias nie prileg, nemaci na svemas."] {
+            XCTAssertFalse(LabelCheck.matches(text, language: "en-IN"), text)
+        }
+        XCTAssertTrue(LabelCheck.matches("Vielen Dank für Ihre Aufmerksamkeit", language: "de-DE"))
+        XCTAssertTrue(LabelCheck.matches("Baat and Wafa numbers", language: "en-IN", ignoring: ["Baat", "Wafa"]))
+        XCTAssertTrue(LabelCheck.matches("Ask Priya and Nishu about Roorkee", language: "en-IN"))
+    }
+
     func testLeavesOutOtherLanguages() {
         for label in ["Men og vejta på trolligheter om det hele.", "Jest nowy samochód na ulicy.", "Vielen Dank für Ihre Aufmerksamkeit"] {
             XCTAssertFalse(LabelCheck.trusted(label), label)

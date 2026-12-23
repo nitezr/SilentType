@@ -40,6 +40,12 @@ actor AppleSpeech {
         return await DictationTranscriber.supportedLocale(equivalentTo: l) != nil
     }
 
+    /// True when macOS already has its speech model for the language, so using it downloads nothing.
+    static func isInstalled(_ language: String) async -> Bool {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else { return false }
+        return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == locale.identifier(.bcp47) }
+    }
+
     /// Makes sure macOS has its speech model for the language. macOS manages that model itself;
     /// when it isn't on this Mac yet, macOS fetches it once (as it does for its own dictation).
     func prepare() async throws {
