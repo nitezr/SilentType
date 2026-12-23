@@ -736,3 +736,36 @@ final class VoiceScoreTests: XCTestCase {
         XCTAssertEqual(VoiceScore.load(), score)
     }
 }
+
+final class ModelCacheTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try add("26C62/old")
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    private func add(_ copy: String) throws {
+        let bundle = folder.appendingPathComponent(copy).appendingPathComponent("a.bundle")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        try Data(count: 1_000).write(to: bundle.appendingPathComponent("weights"))
+    }
+
+    func testClearsOnlyWhenLarge() throws {
+        try add("26C62/new")
+        XCTAssertFalse(ModelCache.clearIfLarge(folder, limit: 2_000))
+        XCTAssertEqual(ModelCache.copies(folder), ["26C62/old", "26C62/new"])
+        XCTAssertTrue(ModelCache.clearIfLarge(folder, limit: 1_999))
+        XCTAssertEqual(ModelCache.copies(folder), [])
+        XCTAssertFalse(ModelCache.clearIfLarge(folder, limit: 0))
+    }
+
+    func testRemovesOnlyTheExtraCopies() throws {
+        let before = ModelCache.copies(folder)
+        try add("26C62/tuned")
+        ModelCache.remove(ModelCache.copies(folder).subtracting(before), from: folder)
+        XCTAssertEqual(ModelCache.copies(folder), before)
+    }
+}
