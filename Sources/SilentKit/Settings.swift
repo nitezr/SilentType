@@ -294,6 +294,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var learnCorrections = true
     /// Ask before adding a learned spelling to Vocabulary (off adds it straight away).
     public var askBeforeLearning = true
+    /// Leave each dictation on the clipboard after pasting (off puts back what you had copied).
+    public var keepOnClipboard = false
     public var cleanup: CleanupEngine = .appleIntelligence
     public var ollamaModel = "qwen3:4b-instruct"
     public var ollamaURL = "http://127.0.0.1:11434"
@@ -359,6 +361,7 @@ public struct Settings: Codable, Equatable, Sendable {
         pillPosition = v(.pillPosition, d.pillPosition)
         learnCorrections = v(.learnCorrections, d.learnCorrections)
         askBeforeLearning = v(.askBeforeLearning, d.askBeforeLearning)
+        keepOnClipboard = v(.keepOnClipboard, d.keepOnClipboard)
         cleanup = v(.cleanup, d.cleanup)
         openAIModel = v(.openAIModel, d.openAIModel)
         anthropicModel = v(.anthropicModel, d.anthropicModel)
@@ -460,7 +463,7 @@ public struct Settings: Codable, Equatable, Sendable {
         case "historyDays":
             guard let n = Int(value), (0...365).contains(n) else { return "historyDays must be 0 to 365" }
             historyDays = n
-        case "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning":
+        case "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "saveHistory", "launchAtLogin", "playSounds", "liveDraft", "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard":
             guard let b = bool() else { return "\(key) must be true or false" }
             switch key {
             case "learnLips": learnLips = b
@@ -474,6 +477,7 @@ public struct Settings: Codable, Equatable, Sendable {
             case "removeFillers": removeFillers = b
             case "learnCorrections": learnCorrections = b
             case "askBeforeLearning": askBeforeLearning = b
+            case "keepOnClipboard": keepOnClipboard = b
             default: launchAtLogin = b
             }
         default:
@@ -485,5 +489,18 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let editableKeys = ["dictationKey", "keyMode", "inputMode", "languages", "voiceModel", "cameraID", "micUID", "playSounds", "liveDraft",
                                       "learnLips", "autoTune", "airpodsMotion", "screenContext", "showPreview", "cleanup", "ollamaModel", "openAIModel", "anthropicModel",
                                       "ollamaURL", "saveHistory", "historyDays", "launchAtLogin",
-                                      "removeFillers", "learnCorrections", "askBeforeLearning", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]
+                                      "removeFillers", "learnCorrections", "askBeforeLearning", "keepOnClipboard", "mediaAction", "pillStyle", "pillPosition", "defaultPrompt"]
+}
+
+/// The cloud models offered in pickers. Anything else can still be typed as "Other…".
+public enum CloudModels {
+    public static let openAI = ["gpt-6-luna", "gpt-6-luna-mini", "gpt-6"]
+    public static let anthropic = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"]
+    public static func list(for engine: CleanupEngine) -> [String] {
+        switch engine {
+        case .openAI: return openAI
+        case .anthropic: return anthropic
+        default: return []
+        }
+    }
 }

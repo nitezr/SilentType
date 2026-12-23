@@ -951,6 +951,10 @@ struct SettingsPage: View {
                     }
                     Divider()
                     OptionRow(title: "Cancel", help: "Stops listening and types nothing.") { Keycap(text: "Esc") }
+                    Divider()
+                    OptionRow(title: "Also keep dictation on clipboard", help: "Off: after pasting, SilentType puts back whatever you had copied. On: each dictation stays on the clipboard too. If pasting can't happen, the dictation is always left there so ⌘V works.") {
+                        Toggle("", isOn: binding(\.keepOnClipboard)).labelsHidden().toggleStyle(.switch)
+                    }
                 }
             }
         }
@@ -1349,6 +1353,8 @@ struct PromptEditor: View {
     @State private var language: String?
     @State private var shortcut: KeyCombo?
     @State private var ollamaModels: [String] = []
+    @State private var otherModel = false
+    @State private var hasKey = false
     private let id: String
     private let settings: SilentKit.Settings
     private let onSave: (PromptPreset) -> Void
@@ -1434,7 +1440,7 @@ struct PromptEditor: View {
                         ForEach(Self.engines, id: \.self) { Text($0.label).tag(CleanupEngine?.some($0)) }
                     }
                     .labelsHidden()
-                    .onChange(of: engine) { _, _ in model = "" }
+                    .onChange(of: engine) { _, _ in model = ""; otherModel = false; refreshKey() }
                 }
                 if engine == .ollama {
                     GridRow {
@@ -1445,21 +1451,47 @@ struct PromptEditor: View {
                         }
                         .labelsHidden()
                     }
-                } else if engine == .openAI || engine == .anthropic {
+                } else if let cloud = engine, cloud == .openAI || cloud == .anthropic {
                     GridRow {
                         Text("Model").font(.callout.weight(.medium))
-                        TextField(defaultModel, text: $model).textFieldStyle(.roundedBorder)
+                        HStack {
+                            Picker("", selection: Binding(
+                                get: { otherModel ? "\u{1}other" : model },
+                                set: { v in
+                                    if v == "\u{1}other" { otherModel = true } else { otherModel = false; model = v }
+                                })) {
+                                Text("Default (\(defaultModel))").tag("")
+                                Divider()
+                                ForEach(CloudModels.list(for: cloud).filter { $0 != defaultModel }, id: \.self) { Text($0).tag($0) }
+                                Divider()
+                                Text("Other\u{2026}").tag("\u{1}other")
+                            }
+                            .labelsHidden()
+                            if otherModel {
+                                TextField("Model name", text: $model).textFieldStyle(.roundedBorder).frame(width: 170)
+                            }
+                        }
                     }
-                    GridRow(alignment: .top) {
-                        Text("API key").font(.callout.weight(.medium)).padding(.top, 4)
-                        KeyField(account: engine == .openAI ? Keychain.openAI : Keychain.anthropic,
-                                 provider: engine == .openAI ? "OpenAI" : "Anthropic",
-                                 settings: PromptPreset(name: name, instruction: instruction, engine: engine, model: model).applied(to: settings))
+                    if !hasKey {
+                        GridRow {
+                            Text("API key").font(.callout.weight(.medium))
+                            HStack(spacing: 6) {
+                                Text("No \(cloud == .openAI ? "OpenAI" : "Anthropic") key yet.").foregroundStyle(.secondary)
+                                Button("Add key in Models \u{203A}") {
+                                    dismiss()
+                                    NotificationCenter.default.post(name: .openMainPage, object: MainWindow.Page.models.rawValue)
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                                        NotificationCenter.default.post(name: .openModelsSection, object: "cleanup")
+                                    }
+                                }
+                                .buttonStyle(.link)
+                            }
+                        }
                     }
                 }
             }
             if let engine {
-                Text(engine.explanation + (engine == .openAI || engine == .anthropic ? " One key per service, shared by every prompt." : ""))
+                Text(engine.explanation + (engine == .openAI || engine == .anthropic ? " Keys live in Models \u{203A} AI cleanup, one per service, shared by every prompt." : ""))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if dictation != nil {
@@ -1487,6 +1519,18 @@ struct PromptEditor: View {
         .padding(22)
         .frame(width: 520)
         .task { ollamaModels = await OllamaCleanup.installedModels(settings: settings) }
+        .onAppear {
+            refreshKey()
+            if let e = engine, !model.isEmpty, !CloudModels.list(for: e).contains(model) { otherModel = true }
+        }
+    }
+
+    private func refreshKey() {
+        switch engine {
+        case .openAI: hasKey = Keychain.get(Keychain.openAI) != nil
+        case .anthropic: hasKey = Keychain.get(Keychain.anthropic) != nil
+        default: hasKey = true
+        }
     }
 }
 

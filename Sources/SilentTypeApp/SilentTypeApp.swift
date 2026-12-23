@@ -56,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setUpStatusItem()
         engine.activate()
         autoTuner.start()
+        NotificationCenter.default.addObserver(forName: .openMainWindow, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.show(.main) }
+        }
 
         // Pick up changes made by the `silenttype` command or an AI agent, and start the hotkey
         // as soon as Input Monitoring is granted.
@@ -130,6 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openSettings() { show(.settings) }
 
+    /// The app that was in front before the menu bar popover opened.
+    private var cameFrom: NSRunningApplication?
+
     private func setUpStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         // A fixed autosave name keeps the icon's place, and isVisible brings it back if it was
@@ -145,6 +151,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = NSHostingController(rootView: MenuView(engine: engine, open: { [weak self] screen in
             self?.popover.performClose(nil)
             self?.show(screen)
+        }, pasteLast: { [weak self] in
+            guard let self else { return }
+            self.popover.performClose(nil)
+            self.engine.pasteLast(into: self.cameFrom)
         }))
 
         engine.$phase.receive(on: RunLoop.main).sink { [weak self] phase in
@@ -157,6 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            // Remember where you were, so Paste last can go back there.
+            if let front = NSWorkspace.shared.frontmostApplication, front != .current { cameFrom = front }
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }
@@ -219,6 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 extension Notification.Name {
     /// Asks the main window to switch pages; `object` is a `MainWindow.Page` raw value.
     static let openMainPage = Notification.Name("SilentTypeOpenMainPage")
+    static let openModelsSection = Notification.Name("SilentTypeOpenModelsSection")
+    static let openMainWindow = Notification.Name("SilentTypeOpenMainWindow")
 }
 
 /// Development aid: draws every pill style to PNGs (`SILENTTYPE_RENDER_PILLS=<folder>`), then quits.
@@ -229,13 +243,15 @@ enum PillSnapshots {
         let phases: [(String, DictationEngine.Phase, String?)] = [
             ("listening", .listening, "Let's meet at four tomorrow"),
             ("typed", .typed("Let's meet at 4 tomorrow."), "Let's meet at 4 tomorrow."),
+            ("problem", .problem(Typer.accessibilityMessage), Typer.accessibilityMessage),
         ]
         for style in PillStyle.allCases {
             for (name, phase, label) in phases {
                 let state = PillState(phase: phase, level: 0.6, label: [.compact, .cameraOnly].contains(style) && phase == .listening ? nil : label,
                                       mouth: sampleMouth(), watchingLips: true, faceVisible: true, silent: false,
                                       warned: false, handsFree: false, keyLabel: "Right Shift ⇧")
-                let view = PillView(style: style, state: state).padding(24).background(Theme.backdrop)
+                let actions = PillActions(cancel: {}, finish: {}, problem: name == "problem" ? ("Open Settings", {}) : nil)
+                let view = PillView(style: style, state: state, actions: actions).padding(24).background(Theme.backdrop)
                 save(view, dir.appendingPathComponent("pill-\(style.rawValue)-\(name).png"))
             }
         }
