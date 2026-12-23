@@ -643,3 +643,37 @@ final class LabelCheckTests: XCTestCase {
         XCTAssertEqual(ClipStore.all().first?.label, "um send Priya the deck")
     }
 }
+
+final class MotionScoreTests: XCTestCase {
+    private func clip(_ label: String, heldOut: Bool) -> LipClip {
+        var c = LipClip(id: UUID().uuidString, date: Date(), frameCount: 50, label: label, silent: false)
+        while c.heldOut != heldOut { c.id = UUID().uuidString }
+        return c
+    }
+
+    private func wave(_ f: Double) -> [MotionSample] {
+        (0..<150).map { i in let t = Double(i) / 50; return MotionSample(t: t, rx: 0.1 * sin(f * t), ay: 0.05 * cos(f * t)) }
+    }
+
+    func testSaysTooLittleDataBelowTheMinimum() {
+        let items = (0..<8).map { i in (clip: clip("send the deck \(i)", heldOut: i < 2), motion: wave(Double(i + 1))) }
+        let s = MotionScore.measure(items)
+        XCTAssertEqual(s.setAside, 2)
+        XCTAssertNil(s.motionOnly)
+        XCTAssertFalse(s.enough)
+    }
+
+    func testMatchesTheMostSimilarMotion() {
+        var items: [(clip: LipClip, motion: [MotionSample])] = []
+        for i in 0..<MotionScore.minimumSetAside {
+            let f = Double(i % 4 + 1) * 3
+            items.append((clip(["one two three", "four five six", "seven eight nine", "ten eleven twelve"][i % 4], heldOut: true), wave(f)))
+        }
+        for (k, label) in ["one two three", "four five six", "seven eight nine", "ten eleven twelve"].enumerated() {
+            items.append((clip(label, heldOut: false), wave(Double(k + 1) * 3)))
+        }
+        let s = MotionScore.measure(items)
+        XCTAssertEqual(s.motionOnly ?? 0, 1, accuracy: 0.001)
+        XCTAssertEqual(s.chance ?? 0, 0.25, accuracy: 0.001)
+    }
+}
