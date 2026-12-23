@@ -598,7 +598,7 @@ final class DictationEngine: ObservableObject {
             var clipID: String?
             if let stored, faceShare > 0.6, source == .speech {
                 let label = await self.label(raw[0], samples: samples, unseen: unseen, language: language)
-                if !lipsRead || LabelCheck.trusted(label) {
+                if !label.isEmpty, !lipsRead || LabelCheck.trusted(label) {
                     clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
                                             label: RulesCleanup.format(label, style: .verbatim), silent: false,
                                             language: language, startsLate: label != raw[0])?.id
@@ -619,12 +619,13 @@ final class DictationEngine: ObservableObject {
     }
 
     /// The words the camera actually saw you say. When it started after the microphone, the opening
-    /// words aren't in the video, so what follows them is heard again on its own.
+    /// words may not be in the video, so what follows is heard again on its own to find out.
+    /// Empty when the words are too uncertain to learn from.
     private func label(_ heard: String, samples: [Float], unseen: Double, language: String) async -> String {
         guard unseen > 0.25 else { return heard }
         let rest = Array(samples.dropFirst(Int(unseen * 16_000)))
         guard let text = try? await speech.hear(rest, language: language) else { return "" }
-        return settings.removeFillers ? Fillers.remove(text) : text
+        return LabelCheck.seen(heard, rest: settings.removeFillers ? Fillers.remove(text) : text) ?? ""
     }
 
     /// Runs text through the same cleanup as a dictation, for the Try it boxes. Types nothing.

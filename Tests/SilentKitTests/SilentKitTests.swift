@@ -636,6 +636,17 @@ final class LipGuardTests: XCTestCase {
 }
 
 final class LabelCheckTests: XCTestCase {
+    func testLateVideoOnlyLosesOpeningWords() {
+        // You started speaking after the camera did, so nothing is missing.
+        XCTAssertEqual(LabelCheck.seen("Can you check the new model?", rest: "can you check the new model"), "Can you check the new model?")
+        // A second hearing that differs mid-sentence doesn't change the label.
+        XCTAssertEqual(LabelCheck.seen("Let your team try again, the issue is fixed", rest: "let your team try again the tissue is fixed"), "Let your team try again, the issue is fixed")
+        // Opening words the camera missed are left out.
+        XCTAssertEqual(LabelCheck.seen("Please send me the deck before the meeting", rest: "me the deck before the meeting"), "me the deck before the meeting")
+        XCTAssertNil(LabelCheck.seen("Supporter in the inner artif music", rest: "the health of the education union"))
+        XCTAssertNil(LabelCheck.seen("Can you check this", rest: ""))
+    }
+
     func testKeepsEnglish() {
         for label in ["This is not an issue.", "To test it, open models, then AI processing.", "Send the BAAT numbers to Priya tomorrow",
                       "Girl, they you'll see.", "Hello", "Yes please", "can we check if most of the Google Play replies are late"] {
