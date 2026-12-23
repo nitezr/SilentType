@@ -71,3 +71,26 @@ final class PieceEncoderTests: XCTestCase {
         XCTAssertEqual(PieceEncoder.normalise("It’s  fine, café 9!"), "IT'S FINE CAF 9")
     }
 }
+
+final class WritingHabitsTests: XCTestCase {
+    private let row: [Float] = [0.01, 0.45, 0.44, 0.05, 0.05].map { log($0) }
+
+    func testYourWordsWinATie() {
+        var habits = WritingHabits(eos: 4)
+        habits.learn([3, 2])
+        habits.learn([3, 2, 1])
+        let mixed = habits.mix(into: row, after: [3], weight: 0.2)
+        XCTAssertGreaterThan(mixed[2], mixed[1])
+        XCTAssertEqual(mixed.map { exp($0) }.reduce(0, +), 1, accuracy: 1e-4)
+    }
+
+    func testAWordNeverUsedIsBarelyHeldBack() {
+        var habits = WritingHabits(eos: 4)
+        habits.learn([3, 2])
+        XCTAssertEqual(habits.mix(into: row, after: [3], weight: 0.2)[1], row[1] + log(0.8), accuracy: 1e-4)
+    }
+
+    func testNothingLearnedChangesNothing() {
+        XCTAssertEqual(WritingHabits(eos: 4).mix(into: row, after: [3], weight: 0.2), row)
+    }
+}
