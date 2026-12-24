@@ -147,7 +147,7 @@ struct MCPServer {
                  schema: ["type": "object", "properties": [String: Any]()]) { _ in
                 let state = Learning.load()
                 return Self.json(["clips": ClipStore.count, "wordAccuracy": state.latest?.wordAccuracy ?? 0,
-                             "silentWordAccuracy": state.silentCheck.map { $0.wordAccuracy as Any } ?? NSNull(), "adapterInstalled": state.adapterInstalled])
+                             "silentWordAccuracy": state.silentScore.map { $0.wordAccuracy as Any } ?? NSNull(), "adapterInstalled": state.adapterInstalled])
             },
             Tool(name: "recent_dictations",
                  description: "The user's recent dictations: what the speech or lip model recognised (raw) and the final "

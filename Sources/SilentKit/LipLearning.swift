@@ -54,8 +54,9 @@ public struct LipReadiness: Codable, Sendable, Equatable {
 
 /// How well the lip model reads you when you make no sound, measured on silent practice.
 public struct SilentCheck: Codable, Sendable, Equatable {
-    /// Fewer readings than this say too little to show a score.
-    public static let minimum = 5
+    /// Fewer readings than this say too little to show a score. Single sentences range from 0 to
+    /// 100%, so on 5 of them the score is over 10 points off two times in five; on 20, one in eleven.
+    public static let minimum = 20
 
     public var date: Date
     public var wordAccuracy: Double
@@ -80,13 +81,16 @@ public struct LearningState: Codable, Sendable, Equatable {
     public var lastTuning: TuningResult?
     /// When the last tuning began, even if it was stopped or failed.
     public var tuningStarted: Date?
-    /// The installed model's score on silent readings. nil until there are enough of them.
+    /// The installed model's last score on silent readings. Show `silentScore` instead: this one may
+    /// come from too few of them.
     public var silentCheck: SilentCheck?
 
     public init() {}
     public var latest: LipReadiness? { history.last }
+    /// The score on silent readings, once it's from enough of them to mean something.
+    public var silentScore: SilentCheck? { silentCheck.flatMap { $0.tested >= SilentCheck.minimum ? $0 : nil } }
     /// The best measure of how silent mode would do: the score on silent readings, or on spoken ones until there is one.
-    public var silentAccuracy: Double? { silentCheck?.wordAccuracy ?? latest?.wordAccuracy }
+    public var silentAccuracy: Double? { silentScore?.wordAccuracy ?? latest?.wordAccuracy }
 
     /// The clips a fair check may use: ones the installed tuned model never learned from.
     /// `clips` must be oldest first and readable by the lip model.

@@ -59,7 +59,7 @@ enum LipTuner {
             }
             return scores
         }
-        let silent = plan.silentTest.count >= SilentCheck.minimum ? plan.silentTest : []
+        let silent = plan.silentTest.count >= TuningPlan.minimumTest ? plan.silentTest : []
         let tests = plan.test + silent
         let generalScores = try await score(general!, tests, "Checking the general model", 0, 0.1)
         general = nil

@@ -57,7 +57,7 @@ flowchart LR
 ```
 
 1. **Voice:** speech is transcribed on your Mac, tidied, and pasted. If you allowed the camera and Learn my lips is on, it also keeps a 96×96 grey clip of your mouth, labelled with the transcript.
-2. **Lip learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound.
+2. **Lip learning:** every 10 dictations SilentType tests the lip model on clips it hasn't learned from and shows the score, for example "reads you 41%". *Tune to my lips* trains a small add-on for the lip encoder on your Mac's GPU (Metal), using the clips you've saved, and *Tune automatically* repeats it once a day when there are new clips. One in four dictations, and one in four silent readings, is always set aside for scoring. Silent readings get a score of their own, because lips move differently without sound, once there are 20 the model has not learned from.
 3. **Silent mode (Labs):** the lip-reading network (Conformer encoder, Transformer decoder, joint CTC and attention beam search) reads your mouth alone, showing your words as you go. Dictations over 20 seconds are split at your pauses and read in parts. Cleanup then fixes look-alike words using your vocabulary and screen, and is rejected if it strays from what your lips showed.
 
 | Model | Job | Runs on |

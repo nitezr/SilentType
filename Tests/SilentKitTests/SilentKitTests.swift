@@ -595,6 +595,34 @@ final class SilentReadingTests: XCTestCase {
         XCTAssertFalse(kept(0.2, 0.3, 0.35))
     }
 
+    func testAFewSilentReadingsGiveNoScore() {
+        var state = LearningState()
+        state.silentCheck = SilentCheck(date: Date(), wordAccuracy: 0.04, tested: SilentCheck.minimum - 1)
+        XCTAssertNil(state.silentScore)
+        XCTAssertNil(state.silentAccuracy)
+        state.silentCheck = SilentCheck(date: Date(), wordAccuracy: 0.17, tested: SilentCheck.minimum)
+        XCTAssertEqual(state.silentScore?.wordAccuracy, 0.17)
+    }
+
+    func testSaysWhyNoLipClipWasKept() throws {
+        XCTAssertEqual(ClipSkip.video(hasFrames: false, faceShare: 1, heard: true), .noVideo)
+        XCTAssertEqual(ClipSkip.video(hasFrames: true, faceShare: 0.6, heard: true), .faceNotSeen)
+        XCTAssertEqual(ClipSkip.video(hasFrames: true, faceShare: 0.9, heard: false), .notHeard)
+        XCTAssertNil(ClipSkip.video(hasFrames: true, faceShare: 0.61, heard: true))
+        XCTAssertEqual(ClipSkip.words("", lipsRead: true), .wordsUnclear)
+        XCTAssertEqual(ClipSkip.words("Myślę że to jest bardzo dobry pomysł na jutro", lipsRead: true), .otherLanguage)
+        XCTAssertNil(ClipSkip.words("Myślę że to jest bardzo dobry pomysł na jutro", lipsRead: false))
+        XCTAssertNil(ClipSkip.words("Please send me the report tomorrow", lipsRead: true))
+
+        var record = Dictation(mode: "voice", raw: ["hi"], text: "Hi", engine: "", app: nil)
+        record.clipSkipped = .faceNotSeen
+        let data = try JSONEncoder().encode(record)
+        XCTAssertEqual(try JSONDecoder().decode(Dictation.self, from: data).clipSkipped, .faceNotSeen)
+        // A reason from a newer version doesn't lose the dictation.
+        let newer = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "faceNotSeen", with: "somethingNew")
+        XCTAssertNil(try JSONDecoder().decode(Dictation.self, from: Data(newer.utf8)).clipSkipped)
+    }
+
     func testANewModelReplacesTheSilentScore() {
         var state = LearningState()
         state.silentCheck = SilentCheck(date: Date(), wordAccuracy: 0.2, tested: 6)

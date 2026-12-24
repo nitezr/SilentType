@@ -12,6 +12,8 @@ public struct Dictation: Codable, Equatable, Sendable {
     public var app: String?
     /// The lip clip recorded alongside, if any.
     public var clipID: String?
+    /// Why no lip clip was kept, when one was expected.
+    public var clipSkipped: ClipSkip?
     /// Set when cleanup failed or fell back, with the reason.
     public var cleanupProblem: String?
     /// Seconds spent turning speech (or lips) into words, and on cleanup.
@@ -41,6 +43,7 @@ public struct Dictation: Codable, Equatable, Sendable {
         engine = (try? c.decode(String.self, forKey: .engine)) ?? ""
         app = try? c.decode(String.self, forKey: .app)
         clipID = try? c.decode(String.self, forKey: .clipID)
+        clipSkipped = try? c.decode(ClipSkip.self, forKey: .clipSkipped)
         cleanupProblem = try? c.decode(String.self, forKey: .cleanupProblem)
         speechSeconds = try? c.decode(Double.self, forKey: .speechSeconds)
         cleanupSeconds = try? c.decode(Double.self, forKey: .cleanupSeconds)
