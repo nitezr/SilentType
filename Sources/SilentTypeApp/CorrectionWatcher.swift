@@ -5,13 +5,16 @@ import SwiftUI
 
 /// After a dictation is pasted, watches that text field for a little while. If you respell a
 /// word SilentType typed (pria → Priya), it offers to remember the right spelling. It reads only
-/// the field it just typed into, never password fields or private apps, and keeps nothing.
+/// the field it just typed into, and only counts changes made while you were using the keyboard,
+/// because apps also change their own fields. It never reads password fields or private apps, and
+/// keeps nothing.
 @MainActor
 final class CorrectionWatcher {
     private var timer: Timer?
     private var field: AXUIElement?
     private var pasted = ""
     private var baseline = ""
+    private var baselineTime = Date()
     private var lastSeen = ""
     private var stableTicks = 0
     private var ticks = 0
@@ -40,6 +43,7 @@ final class CorrectionWatcher {
             AXUIElementSetMessagingTimeout(field, 0.15)
             self.field = field
             self.baseline = value
+            self.baselineTime = Date()
             self.lastSeen = value
             self.ticks = 0
             self.stableTicks = 0
@@ -58,7 +62,19 @@ final class CorrectionWatcher {
     private func tick(ask: Bool) {
         ticks += 1
         guard let field, ticks <= watchFor, let now: String = Self.attribute(field, kAXValueAttribute) else { stop(); return }
-        if now != lastSeen { lastSeen = now; stableTicks = 0; return }
+        if now != lastSeen {
+            lastSeen = now
+            stableTicks = 0
+            if !typedSinceBaseline {
+                // The app changed its own field (formatting, a placeholder). Compare from here on.
+                guard let part = Corrections.pastedPart(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now),
+                      !part.isEmpty else { stop(); return }
+                pasted = part
+                baseline = now
+                baselineTime = Date()
+            }
+            return
+        }
         stableTicks += 1
         guard stableTicks >= settleTicks, now != baseline else { return }
         guard let found = Corrections.find(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now) else {
@@ -73,6 +89,11 @@ final class CorrectionWatcher {
             onLearn?(found)
             prompt.showLearned(found)
         }
+    }
+
+    /// Whether a key was pressed after the "before" picture. SilentType's own ⌘V comes earlier.
+    private var typedSinceBaseline: Bool {
+        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < Date().timeIntervalSince(baselineTime)
     }
 
     private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {

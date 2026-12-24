@@ -325,6 +325,30 @@ final class CorrectionsTests: XCTestCase {
         let pasted = "Push it to github."
         XCTAssertEqual(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Push it to GitHub.")?.to, "GitHub")
     }
+
+    func testIgnoresPunctuationAndInvisibleCharacters() {
+        let pasted = "This is what we spent"
+        for ending in [".", ".  ", ".\u{A0}\u{A0}", "\u{FFFC}", ".\u{FFFC} ", ". \u{E000}", ".\u{200B}", "\u{200B}", "\u{200D}", " \u{FEFF}", "😀", "?!", "\n"] {
+            XCTAssertNil(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: pasted + ending),
+                         ending.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: " "))
+        }
+        XCTAssertNil(Corrections.find(pasted: "I don't know", fieldAfterPaste: "I don't know", fieldNow: "I don’t know."))
+        XCTAssertNil(Corrections.find(pasted: "well - fine", fieldAfterPaste: "well - fine", fieldNow: "well fine"))
+    }
+
+    func testRealFixSurvivesInvisibleCharacters() {
+        let pasted = "Send it to pria"
+        let found = Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Send it to Priya.\u{FFFC} ")
+        XCTAssertEqual(found?.to, "Priya")
+        XCTAssertEqual(found?.corrected, "Send it to Priya.")
+        XCTAssertEqual(Corrections.find(pasted: "open notepad", fieldAfterPaste: "open notepad", fieldNow: "open Notepad++")?.to, "Notepad++")
+        XCTAssertEqual(Corrections.find(pasted: "use node js here", fieldAfterPaste: "use node js here", fieldNow: "use Node.js here")?.to, "Node.js")
+    }
+
+    func testPastedPartFollowsTheField() {
+        XCTAssertEqual(Corrections.pastedPart(pasted: "two", fieldAfterPaste: "one two three", fieldNow: "one 2 three"), "2")
+        XCTAssertNil(Corrections.pastedPart(pasted: "two", fieldAfterPaste: "one two three", fieldNow: ""))
+    }
 }
 
 final class LanguageTests: XCTestCase {
