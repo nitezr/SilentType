@@ -116,8 +116,9 @@ actor SpeechEngine {
             for case let a as AppleSpeech in otherApple.values { await a.setVocabulary(vocabulary) }
         }
         if let nemotron { await nemotron.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) }) }
-        // Only the v3 family (v3 and Ultra) can listen for your words.
-        guard let manager, let id = loadedModel, VoiceDownloads.version(for: id)?.isV3Family == true else { return }
+        // Not for Ultra: a long word list made it mishear ordinary words in noisy sound (76 wrong instead
+        // of 51 in 1,002 on test voices) and it got no more names right. Cleanup still gets your words.
+        guard let manager, loadedModel == "parakeet-tdt-v3" else { return }
         await manager.setCustomVocabulary(vocabulary.prefix(300).map { CustomVocabularyTerm(text: $0) })
     }
 
