@@ -579,8 +579,8 @@ struct LearningPage: View {
         guard let acc = engine.learning.silentAccuracy else {
             return "Wait for a score before you rely on Silent mode. There's no set number of dictations that makes it ready; the score shows how much it gets right."
         }
-        if engine.learning.silentScore == nil && acc >= 0.5 {
-            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so do some silent practice to see your real score. You can still try Silent any time."
+        if engine.learning.silentScore == nil {
+            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so wait for your silent score before you rely on it. You can still try Silent any time."
         }
         let pct = Int((acc * 100).rounded())
         switch acc {
