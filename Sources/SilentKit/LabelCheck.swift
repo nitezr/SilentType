@@ -51,3 +51,46 @@ public enum LabelCheck {
         #endif
     }
 }
+
+/// Why a voice dictation left no lip clip to learn from. Only the reason is kept, never the words.
+public enum ClipSkip: String, Codable, Sendable {
+    /// The camera gave no picture of your mouth.
+    case noVideo
+    /// Your mouth was in view for too little of the dictation.
+    case faceNotSeen
+    /// No voice was heard, so there are no words to learn from.
+    case notHeard
+    /// It couldn't tell which words the video shows.
+    case wordsUnclear
+    /// The words don't look like the language you dictate in.
+    case otherLanguage
+    /// The clip couldn't be written to disk.
+    case notSaved
+
+    /// The share of camera pictures that must show your mouth.
+    public static let faceNeeded = 0.6
+
+    /// Before the words are looked at: nil when the video is good enough to learn from.
+    public static func video(hasFrames: Bool, faceShare: Double, heard: Bool) -> ClipSkip? {
+        if !hasFrames { return .noVideo }
+        if faceShare <= faceNeeded { return .faceNotSeen }
+        return heard ? nil : .notHeard
+    }
+
+    /// nil when `label` is safe to learn from. `lipsRead`: whether the lip model reads the language.
+    public static func words(_ label: String, lipsRead: Bool) -> ClipSkip? {
+        if label.isEmpty { return .wordsUnclear }
+        return !lipsRead || LabelCheck.trusted(label) ? nil : .otherLanguage
+    }
+
+    public var explanation: String {
+        switch self {
+        case .noVideo: return "No mouth clip: the camera didn't see your mouth"
+        case .faceNotSeen: return "No mouth clip: your mouth was out of view too much"
+        case .notHeard: return "No mouth clip: your voice wasn't heard"
+        case .wordsUnclear: return "No mouth clip: it wasn't sure which words the video shows"
+        case .otherLanguage: return "No mouth clip: the words didn't look like the language you dictate in"
+        case .notSaved: return "No mouth clip: it couldn't be saved"
+        }
+    }
+}

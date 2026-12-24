@@ -317,28 +317,33 @@ struct HistoryPage: View {
 
 /// A ring filled to the share of words read right from your lips. It shows the measured score and
 /// not how many dictations are saved, because no number of dictations promises a certain score.
+/// Your Silent mode score, or how many more silent sentences it takes to get one.
 struct ReadinessRing: View {
     let accuracy: Double?
-    /// What was scored, under the number: silent and spoken scores are far apart, so say which this is.
-    var caption = "read right"
+    /// Silent sentences still needed for a fair score. Shown while there's no score.
+    var needed = 0
     var size: CGFloat = 110
+
+    private var filled: Double { accuracy ?? Double(SilentCheck.minimum - needed) / Double(SilentCheck.minimum) }
 
     var body: some View {
         let line = size / 11
         ZStack {
             Circle().stroke(Color.primary.opacity(0.08), lineWidth: line)
-            Circle().trim(from: 0, to: min(1, accuracy ?? 0))
-                .stroke(Theme.accentDiagonal, style: StrokeStyle(lineWidth: line, lineCap: .round))
+            Circle().trim(from: 0, to: min(1, max(0, filled)))
+                .stroke(accuracy == nil ? AnyShapeStyle(Color.secondary.opacity(0.5)) : AnyShapeStyle(Theme.accentDiagonal),
+                        style: StrokeStyle(lineWidth: line, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             VStack(spacing: 0) {
-                Text(accuracy.map(LipPercent.text) ?? "\u{2013}")
+                Text(accuracy.map(LipPercent.text) ?? (needed > 0 ? "\(needed)" : "\u{2013}"))
                     .font(.system(size: size * (size < 60 ? 0.27 : 0.24), weight: .bold, design: .rounded)).monospacedDigit()
-                if size >= 100 { Text(accuracy == nil ? "not checked" : caption).font(.caption).foregroundStyle(.secondary) }
+                if size >= 100 { Text(accuracy != nil ? "silent" : needed > 0 ? "more needed" : "not checked").font(.caption).foregroundStyle(.secondary) }
             }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accuracy.map { "\(LipPercent.text($0)) of words read right from your lips, \(caption)" } ?? "Lip reading not checked yet")
+        .accessibilityLabel(accuracy.map { "\(LipPercent.text($0)) of words read right from your lips in silence" }
+                            ?? (needed > 0 ? "\(needed) more silent sentences needed for a score" : "Silent reading not checked yet"))
     }
 }
 
@@ -419,7 +424,7 @@ struct LabsPage: View {
     }
 
     private var silentHelp: String {
-        if let check = engine.learning.silentCheck {
+        if let check = engine.learning.silentScore {
             return "Reads \(LipPercent.text(check.wordAccuracy)) of your words right when you make no sound, before cleanup. Adds a Voice or Silent switch to Home and the menu bar."
         }
         if let spoken = engine.learning.latest {
@@ -447,7 +452,7 @@ struct LearningPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xl) {
             HStack(spacing: 20) {
-                ReadinessRing(accuracy: engine.learning.silentAccuracy, caption: engine.learning.silentCheck == nil ? "speaking" : "silent")
+                ReadinessRing(accuracy: engine.learning.silentScore?.wordAccuracy, needed: untilSilentCheck)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(headline).font(.title2.bold())
                     Text(headlineDetail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -462,7 +467,7 @@ struct LearningPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("How well it reads your lips").font(.headline)
                     HStack(alignment: .top, spacing: Space.xl) {
-                        LipScore(title: "Mouthing silently", accuracy: engine.learning.silentCheck?.wordAccuracy, detail: silentScore)
+                        LipScore(title: "Mouthing silently", accuracy: engine.learning.silentScore?.wordAccuracy, detail: silentScore)
                         LipScore(title: "Speaking aloud", accuracy: engine.learning.latest?.wordAccuracy, detail: spokenScore)
                     }
                     if engine.learning.latest != nil {
@@ -535,28 +540,34 @@ struct LearningPage: View {
     }
 
     private var headline: String {
-        if engine.learning.silentCheck != nil { return "Your Silent mode score" }
+        if engine.learning.silentScore != nil { return "Your Silent mode score" }
         return engine.learning.latest == nil ? "No score yet" : "No Silent mode score yet"
     }
 
     private var headlineDetail: String {
         let spoken = engine.learning.latest.map { LipPercent.text($0.wordAccuracy) }
-        if let check = engine.learning.silentCheck {
+        if let check = engine.learning.silentScore {
             let text = "When you mouth words without a sound, it gets \(LipPercent.text(check.wordAccuracy)) of them right."
             return spoken.map { text + " When you speak aloud, it reads \($0) from your lips. That's a separate score, and not what to expect in Silent mode." } ?? text
         }
         if let spoken {
-            return "When you speak aloud, it reads \(spoken) of your words from your lips. Silence is usually harder. Do some reading practice with Silently picked to get your Silent mode score."
+            return "\(silentNeeded) When you speak aloud, it reads \(spoken) of your words from your lips, and silence is usually harder."
         }
         return "It learns your lips while you dictate by voice, and checks itself every 10 dictations. How far it gets differs from person to person."
     }
 
     private var silentScore: String {
-        if let check = engine.learning.silentCheck {
+        if let check = engine.learning.silentScore {
             return "This is what to expect in Silent mode. Checked \(check.date.formatted(.relative(presentation: .named))) on \(check.tested) silent readings it never learned from."
         }
-        if untilSilentCheck == 0 { return "Not measured yet. Press Check now." }
-        return "Not measured yet. Do some reading practice with Silently picked to find out."
+        return silentNeeded
+    }
+
+    /// What it takes to get a silent score. After a tuning, sentences the model learned from no longer count.
+    private var silentNeeded: String {
+        if untilSilentCheck == 0 { return "Ready to measure. Press Check now." }
+        let more = "Mouth \(untilSilentCheck) more sentence\(untilSilentCheck == 1 ? "" : "s") in reading practice, with Silently picked, for a fair score."
+        return tuned ? more + " Only ones the model hasn't learned from count." : more
     }
 
     private var spokenScore: String {
@@ -568,8 +579,8 @@ struct LearningPage: View {
         guard let acc = engine.learning.silentAccuracy else {
             return "Wait for a score before you rely on Silent mode. There's no set number of dictations that makes it ready; the score shows how much it gets right."
         }
-        if engine.learning.silentCheck == nil && acc >= 0.5 {
-            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so do some silent practice to see your real score. You can still try Silent any time."
+        if engine.learning.silentScore == nil {
+            return "It reads \(LipPercent.text(acc)) of your words when you speak aloud. Silent reading is usually harder, so wait for your silent score before you rely on it. You can still try Silent any time."
         }
         let pct = Int((acc * 100).rounded())
         switch acc {
@@ -724,7 +735,7 @@ struct TuningComparison: View {
         if let previous = result.previous, let now = result.tunedOnSame {
             text += " On the ones your previous model hadn't learned from either, it got \(LipPercent.text(previous)) and this one \(LipPercent.text(now))."
         }
-        if let silent = result.silent {
+        if let silent = result.silent, silent.sentences >= SilentCheck.minimum {
             text += " On \(silent.sentences) silent readings, the general model got \(LipPercent.text(silent.general)) and the new one \(LipPercent.text(silent.tuned))."
         }
         if !result.kept { text += " The new model wasn't better, so SilentType kept the one you had." }
@@ -1422,6 +1433,8 @@ struct DictationCompare: View {
             HStack {
                 if let id = d.clipID, ClipStore.hasClip(id) {
                     Label("Mouth clip saved for learning", systemImage: "mouth").font(.caption).foregroundStyle(.secondary)
+                } else if let why = d.clipSkipped {
+                    Label(why.explanation, systemImage: "mouth").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Delete", role: .destructive, action: delete)

@@ -570,7 +570,8 @@ final class DictationEngine: ObservableObject {
         let crops = clip
         // The lip model reads English only, so other languages keep the clip for learning but don't read it.
         let lipClip = cameraOn && lipsRead && crops.crops.count >= 8 ? crops.build() : nil
-        let stored = settings.learnLips && mode != .silent && cameraOn ? crops.resampledFrames() : nil
+        let learns = settings.learnLips && mode != .silent
+        let stored = learns && cameraOn ? crops.resampledFrames() : nil
         // Share of camera frames where the mouth was found (the camera may run below 30 fps).
         let faceShare = Double(crops.crops.count) / Double(max(1, framesSeen))
         if mode == .silent && lipClip == nil {
@@ -656,18 +657,22 @@ final class DictationEngine: ObservableObject {
 
             // Learn: keep the mouth clip, labelled with what you said, if the face was tracked well.
             var clipID: String?
-            if let stored, faceShare > 0.6, source == .speech {
+            var skipped = learns ? ClipSkip.video(hasFrames: stored != nil, faceShare: faceShare, heard: source == .speech) : nil
+            if let stored, skipped == nil {
                 let label = await self.label(raw[0], samples: samples, unseen: unseen, language: language)
-                if !label.isEmpty, !lipsRead || LabelCheck.trusted(label) {
+                skipped = ClipSkip.words(label, lipsRead: lipsRead)
+                if skipped == nil {
                     clipID = ClipStore.save(frames: stored.pixels, frameCount: stored.count,
                                             label: RulesCleanup.format(label, style: .verbatim), silent: false,
                                             language: language, startsLate: label != raw[0], face: stored.face)?.id
+                    if clipID == nil { skipped = .notSaved }
                 }
                 clipCount = ClipStore.count
                 if clipCount % 10 == 0 { checkLipReadiness() }
             }
             var record = SilentKit.Dictation(mode: mode.rawValue, raw: raw, text: text, engine: cleaned.engine,
                                              app: snapshot?.appName, clipID: clipID)
+            record.clipSkipped = skipped
             record.cleanupProblem = cleaned.problem
             record.speechSeconds = speechSeconds
             record.cleanupSeconds = rawOnly ? nil : cleanupSeconds
