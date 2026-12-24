@@ -341,7 +341,7 @@ final class CorrectionsTests: XCTestCase {
         let found = Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: "Send it to Priya.\u{FFFC} ")
         XCTAssertEqual(found?.to, "Priya")
         XCTAssertEqual(found?.corrected, "Send it to Priya.")
-        XCTAssertEqual(Corrections.find(pasted: "I write C", fieldAfterPaste: "I write C", fieldNow: "I write C++")?.to, "C++")
+        XCTAssertEqual(Corrections.find(pasted: "open notepad", fieldAfterPaste: "open notepad", fieldNow: "open Notepad++")?.to, "Notepad++")
         XCTAssertEqual(Corrections.find(pasted: "use node js here", fieldAfterPaste: "use node js here", fieldNow: "use Node.js here")?.to, "Node.js")
     }
 

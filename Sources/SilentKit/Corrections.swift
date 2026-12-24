@@ -66,7 +66,7 @@ public enum Corrections {
         return String(out)
     }
 
-    /// The word without punctuation, symbols or emoji around it. "+" stays, for names like C++.
+    /// The word without punctuation, symbols or emoji around it. "+" stays, for names like Notepad++.
     private static func bareWord(_ s: String) -> String {
         func counts(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "+" }
         guard s.contains(where: { $0.isLetter || $0.isNumber }),
