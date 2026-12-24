@@ -52,7 +52,9 @@ public enum Corrections {
         let oneWord = change.to.count == 1 && change.from.count <= 2
         guard sameLetters || oneWord, looksLikeRespelling(from, to) else { return nil }
         // "there" for "their", or a capital at the start of a sentence, is editing, not a new word.
-        if change.to.count == 1, !to.dropFirst().contains(where: \.isUppercase), isOrdinaryWord(to.lowercased()) { return nil }
+        // A new capitalised word may be a name the Mac already knows, so that still counts.
+        let onlyFirstCapital = sameLetters && !to.dropFirst().contains(where: \.isUppercase)
+        if change.to.count == 1, to == to.lowercased() || onlyFirstCapital, isOrdinaryWord(to.lowercased()) { return nil }
         return Found(from: from, to: to, corrected: visible(now).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 

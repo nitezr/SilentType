@@ -377,12 +377,13 @@ final class CorrectionsTests: XCTestCase {
 
     func testOrdinaryWordsAreNotVocabulary() {
         func find(_ a: String, _ b: String) -> Corrections.Found? {
-            Corrections.find(pasted: a, fieldAfterPaste: a, fieldNow: b, isOrdinaryWord: { ["there", "meet", "github"].contains($0) })
+            Corrections.find(pasted: a, fieldAfterPaste: a, fieldNow: b, isOrdinaryWord: { ["there", "meet", "github", "nitesh"].contains($0) })
         }
         XCTAssertNil(find("put it their please", "put it there please"))
         XCTAssertNil(find("then meet me", "then Meet me"))
         XCTAssertEqual(find("push to github now", "push to GitHub now")?.to, "GitHub")
         XCTAssertEqual(find("ask pria now", "ask Priya now")?.to, "Priya")
+        XCTAssertEqual(find("ask Nitish now", "ask Nitesh now")?.to, "Nitesh")
     }
 }
 
