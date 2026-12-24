@@ -3,21 +3,27 @@ import ApplicationServices
 import SilentKit
 import SwiftUI
 
-/// After a dictation is pasted, watches that text field for a little while. If you respell a
-/// word SilentType typed (pria → Priya), it offers to remember the right spelling. It reads only
-/// the field it just typed into, and only counts changes made while you were using the keyboard,
-/// because apps also change their own fields. It never reads password fields or private apps, and
-/// keeps nothing.
+/// After a dictation is pasted, watches that text box for a little while. If you respell a
+/// word SilentType typed (pria → Priya), it offers to remember the right spelling. It stops at the
+/// first sign that this isn't an edit of that dictation: you left the box or the app, pressed
+/// Return, or the text changed without you typing (a sent message, another chat, a placeholder).
+/// It never reads password fields or private apps, and keeps nothing.
 @MainActor
 final class CorrectionWatcher {
     private var timer: Timer?
     private var field: AXUIElement?
     private var pasted = ""
     private var baseline = ""
-    private var baselineTime = Date()
+    private var app: AXUIElement?
+    private var pid: pid_t = 0
+    private var keys: Any?
+    /// When you last typed or deleted something. Which key it was is not kept.
+    private var lastTyped = Date.distantPast
     private var lastSeen = ""
     private var stableTicks = 0
     private var ticks = 0
+    /// Goes up with every start and stop, so a watch that was called off never begins.
+    private var watchID = 0
     private let prompt = CorrectionPrompt()
 
     /// Seconds between looks, how long to watch, and how long the text must stay unchanged first.
@@ -33,9 +39,12 @@ final class CorrectionWatcher {
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, 0.15)
         pasted = text
+        watchID += 1
+        let id = watchID
         // Give the paste a moment to land before taking the "before" picture.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, let field: AXUIElement = Self.attribute(appElement, kAXFocusedUIElementAttribute) else { return }
+            guard let self, id == self.watchID,
+                  let field: AXUIElement = Self.attribute(appElement, kAXFocusedUIElementAttribute) else { return }
             let role: String? = Self.attribute(field, kAXRoleAttribute)
             let subrole: String? = Self.attribute(field, kAXSubroleAttribute)
             guard role != "AXSecureTextField", subrole != (kAXSecureTextFieldSubrole as String),
@@ -43,7 +52,19 @@ final class CorrectionWatcher {
             AXUIElementSetMessagingTimeout(field, 0.15)
             self.field = field
             self.baseline = value
-            self.baselineTime = Date()
+            self.app = appElement
+            self.pid = app.processIdentifier
+            self.lastTyped = .distantPast
+            self.keys = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let key = Self.kind(of: event)
+                MainActor.assumeIsolated {
+                    switch key {
+                    case .typing: self?.lastTyped = Date()
+                    case .send: self?.stop()
+                    case .other: break
+                    }
+                }
+            }
             self.lastSeen = value
             self.ticks = 0
             self.stableTicks = 0
@@ -56,32 +77,35 @@ final class CorrectionWatcher {
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let keys { NSEvent.removeMonitor(keys) }
+        keys = nil
         field = nil
+        app = nil
+        watchID += 1
     }
 
     private func tick(ask: Bool) {
         ticks += 1
-        guard let field, ticks <= watchFor, let now: String = Self.attribute(field, kAXValueAttribute) else { stop(); return }
+        guard let field, let app, ticks <= watchFor,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+              let focused: AXUIElement = Self.attribute(app, kAXFocusedUIElementAttribute), CFEqual(focused, field),
+              let now: String = Self.attribute(field, kAXValueAttribute) else { stop(); return }
         if now != lastSeen {
             lastSeen = now
             stableTicks = 0
-            if !typedSinceBaseline {
-                // The app changed its own field (formatting, a placeholder). Compare from here on.
-                guard let part = Corrections.pastedPart(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now),
-                      !part.isEmpty else { stop(); return }
-                pasted = part
-                baseline = now
-                baselineTime = Date()
+            switch Corrections.state(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now) {
+            case .same: break
+            case .gone: stop()
+            case .edited:
+                // Words changed. Apps take a moment to show what you typed, so allow two looks.
+                if Date().timeIntervalSince(lastTyped) > interval * 2 { stop() }
             }
             return
         }
         stableTicks += 1
-        guard stableTicks >= settleTicks, now != baseline else { return }
-        guard let found = Corrections.find(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now) else {
-            // A change that isn't a fix (more typing, a rewrite): keep watching from here.
-            if !now.contains(pasted) { stop() }
-            return
-        }
+        guard stableTicks >= settleTicks, now != baseline,
+              let found = Corrections.find(pasted: pasted, fieldAfterPaste: baseline, fieldNow: now,
+                                           isOrdinaryWord: Self.isOrdinaryWord) else { return }
         stop()
         if ask {
             prompt.show(found) { [weak self] in self?.onLearn?(found) }
@@ -91,9 +115,27 @@ final class CorrectionWatcher {
         }
     }
 
-    /// Whether a key was pressed after the "before" picture. SilentType's own ⌘V comes earlier.
-    private var typedSinceBaseline: Bool {
-        CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .keyDown) < Date().timeIntervalSince(baselineTime)
+    private enum Key { case typing, send, other }
+
+    /// Only keys that write or delete text count as typing. Shortcuts (⌘1 for another chat) don't.
+    nonisolated private static func kind(of event: NSEvent) -> Key {
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]) else {
+            return event.keyCode == 36 || event.keyCode == 76 ? .send : .other   // ⌘Return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 {
+            return event.modifierFlags.contains(.shift) ? .typing : .send
+        }
+        if event.keyCode == 51 || event.keyCode == 117 { return .typing }   // delete, forward delete
+        guard let c = event.characters?.unicodeScalars.first else { return .other }
+        // Below the space are Tab and Esc; F700 to F8FF are arrows and function keys.
+        return c.value >= 0x20 && !(0xF700...0xF8FF).contains(c.value) ? .typing : .other
+    }
+
+    /// A plain English word the Mac's own dictionary knows.
+    private static func isOrdinaryWord(_ word: String) -> Bool {
+        guard word.allSatisfy(\.isASCII) else { return false }
+        return NSSpellChecker.shared.checkSpelling(of: word, startingAt: 0, language: "en", wrap: false,
+                                                   inSpellDocumentWithTag: 0, wordCount: nil).length == 0
     }
 
     private static func attribute<T>(_ element: AXUIElement, _ name: String) -> T? {

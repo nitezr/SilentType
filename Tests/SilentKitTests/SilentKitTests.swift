@@ -345,9 +345,44 @@ final class CorrectionsTests: XCTestCase {
         XCTAssertEqual(Corrections.find(pasted: "use node js here", fieldAfterPaste: "use node js here", fieldNow: "use Node.js here")?.to, "Node.js")
     }
 
-    func testPastedPartFollowsTheField() {
-        XCTAssertEqual(Corrections.pastedPart(pasted: "two", fieldAfterPaste: "one two three", fieldNow: "one 2 three"), "2")
-        XCTAssertNil(Corrections.pastedPart(pasted: "two", fieldAfterPaste: "one two three", fieldNow: ""))
+    /// The chat box moved from one chat's placeholder to the next: "Message Sam |Nova| BD" →
+    /// "Message Sara |Sama| OM". Nothing SilentType typed was edited.
+    func testIgnoresSentMessagesAndOtherChats() {
+        let pasted = "See you there tomorrow"
+        for now in ["", "\n", "Message Sam |Nova| BD", "Message Sara |Sama| OM", "Another draft"] {
+            XCTAssertEqual(Corrections.state(pasted: pasted, fieldAfterPaste: pasted, fieldNow: now), .gone, now)
+            XCTAssertNil(Corrections.find(pasted: pasted, fieldAfterPaste: pasted, fieldNow: now), now)
+        }
+        let a = "Message Sam |Nova| BD"
+        XCTAssertNil(Corrections.find(pasted: a, fieldAfterPaste: a, fieldNow: "Message Sara |Sama| OM"))
+    }
+
+    func testStateFollowsTheDictation() {
+        func state(_ now: String) -> Corrections.State {
+            Corrections.state(pasted: "Send it to pria", fieldAfterPaste: "Send it to pria", fieldNow: now)
+        }
+        XCTAssertEqual(state("Send it to pria.\u{FFFC} "), .same)
+        XCTAssertEqual(state("Send it to pri"), .edited)
+        XCTAssertEqual(state("Send it to "), .edited)
+        XCTAssertEqual(state("Call Priya"), .gone)
+    }
+
+    func testOnlyOneWordCounts() {
+        func find(_ a: String, _ b: String) -> Corrections.Found? { Corrections.find(pasted: a, fieldAfterPaste: a, fieldNow: b) }
+        XCTAssertNil(find("ask sam nova today", "ask sara sama today"))
+        XCTAssertNil(find("pria", "Priya"))   // nothing left around it to tell an edit from a new text
+        XCTAssertEqual(find("open silent type now", "open SilentType now")?.to, "SilentType")
+        XCTAssertEqual(find("ask pree ya today", "ask Priya today")?.to, "Priya")
+    }
+
+    func testOrdinaryWordsAreNotVocabulary() {
+        func find(_ a: String, _ b: String) -> Corrections.Found? {
+            Corrections.find(pasted: a, fieldAfterPaste: a, fieldNow: b, isOrdinaryWord: { ["there", "meet", "github"].contains($0) })
+        }
+        XCTAssertNil(find("put it their please", "put it there please"))
+        XCTAssertNil(find("then meet me", "then Meet me"))
+        XCTAssertEqual(find("push to github now", "push to GitHub now")?.to, "GitHub")
+        XCTAssertEqual(find("ask pria now", "ask Priya now")?.to, "Priya")
     }
 }
 
