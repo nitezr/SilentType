@@ -17,35 +17,66 @@ public enum Corrections {
         }
     }
 
-    /// Compares the field right after pasting with the field now. Only a change inside the pasted
-    /// text counts, and only when one short phrase (up to three words) was replaced by another
-    /// that looks like a respelling, not a rewrite.
-    public static func find(pasted: String, fieldAfterPaste before: String, fieldNow after: String) -> Found? {
-        guard before != after, let now = pastedPart(pasted: pasted, fieldAfterPaste: before, fieldNow: after) else { return nil }
-        let middle = visible(now).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !middle.isEmpty else { return nil }
+    /// Where the dictation stands in the text box it was typed into.
+    public enum State: Equatable, Sendable {
+        /// Every word is as SilentType typed it. Punctuation and invisible characters don't count.
+        case same
+        /// Some of its words are still there and some changed.
+        case edited
+        /// It was sent, cleared or replaced, or the box now shows something else.
+        case gone
+    }
 
-        func tokens(_ s: String) -> [String] {
-            visible(s).split(whereSeparator: \.isWhitespace).map { bareWord(String($0)) }.filter { !$0.isEmpty }
-        }
-        let a = tokens(pasted), b = tokens(middle)
-        var start = 0
-        while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
-        var endA = a.count, endB = b.count
-        while endA > start, endB > start, a[endA - 1] == b[endB - 1] { endA -= 1; endB -= 1 }
-        let from = a[start..<endA].joined(separator: " "), to = b[start..<endB].joined(separator: " ")
-        guard !from.isEmpty, !to.isEmpty, endA - start <= 3, endB - start <= 3 else { return nil }
-        // Only respellings: similar letters, so finishing or rewriting a sentence isn't taken as a fix.
-        guard from != to, looksLikeRespelling(from, to) else { return nil }
-        return Found(from: from, to: to, corrected: middle)
+    public static func state(pasted: String, fieldAfterPaste before: String, fieldNow after: String) -> State {
+        guard let part = pastedPart(pasted: pasted, fieldAfterPaste: before, fieldNow: after) else { return .gone }
+        let a = tokens(pasted), b = tokens(part)
+        if a == b { return .same }
+        let change = changed(a, b)
+        return a.count > change.from.count ? .edited : .gone
+    }
+
+    /// Compares the field right after pasting with the field now. Only a fix to one word (or to how
+    /// a short name is written, "silent type" → "SilentType") counts, with the rest of the
+    /// dictation still around it. `isOrdinaryWord` says whether a lowercase word is plain
+    /// language, which needs no remembering.
+    public static func find(pasted: String, fieldAfterPaste before: String, fieldNow after: String,
+                            isOrdinaryWord: (String) -> Bool = { _ in false }) -> Found? {
+        guard state(pasted: pasted, fieldAfterPaste: before, fieldNow: after) == .edited,
+              let now = pastedPart(pasted: pasted, fieldAfterPaste: before, fieldNow: after) else { return nil }
+        let change = changed(tokens(pasted), tokens(now))
+        let from = change.from.joined(separator: " "), to = change.to.joined(separator: " ")
+        guard !from.isEmpty, !to.isEmpty, from != to else { return nil }
+
+        func letters(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        let sameLetters = letters(from) == letters(to) && change.from.count <= 3 && change.to.count <= 3
+        let oneWord = change.to.count == 1 && change.from.count <= 2
+        guard sameLetters || oneWord, looksLikeRespelling(from, to) else { return nil }
+        // "there" for "their", or a capital at the start of a sentence, is editing, not a new word.
+        // A new capitalised word may be a name the Mac already knows, so that still counts.
+        let onlyFirstCapital = sameLetters && !to.dropFirst().contains(where: \.isUppercase)
+        if change.to.count == 1, to == to.lowercased() || onlyFirstCapital, isOrdinaryWord(to.lowercased()) { return nil }
+        return Found(from: from, to: to, corrected: visible(now).trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     /// What the pasted text reads as now, when everything around it is untouched.
-    public static func pastedPart(pasted: String, fieldAfterPaste before: String, fieldNow after: String) -> String? {
+    private static func pastedPart(pasted: String, fieldAfterPaste before: String, fieldNow after: String) -> String? {
         guard !pasted.isEmpty, let range = before.range(of: pasted, options: .backwards) else { return nil }
         let prefix = String(before[..<range.lowerBound]), suffix = String(before[range.upperBound...])
         guard after.hasPrefix(prefix), after.hasSuffix(suffix), after.count >= prefix.count + suffix.count else { return nil }
         return String(after.dropFirst(prefix.count).dropLast(suffix.count))
+    }
+
+    private static func tokens(_ s: String) -> [String] {
+        visible(s).split(whereSeparator: \.isWhitespace).map { bareWord(String($0)) }.filter { !$0.isEmpty }
+    }
+
+    /// The stretch that differs once the words shared at the start and the end are set aside.
+    private static func changed(_ a: [String], _ b: [String]) -> (from: [String], to: [String]) {
+        var start = 0
+        while start < min(a.count, b.count), a[start] == b[start] { start += 1 }
+        var endA = a.count, endB = b.count
+        while endA > start, endB > start, a[endA - 1] == b[endB - 1] { endA -= 1; endB -= 1 }
+        return (Array(a[start..<endA]), Array(b[start..<endB]))
     }
 
     /// Editors put characters you can't see into their fields: stand-ins for images and buttons,
@@ -86,6 +117,6 @@ public enum Corrections {
             prev = cur
         }
         let distance = x.isEmpty ? y.count : prev[y.count]
-        return Double(distance) <= Double(max(x.count, y.count)) * 0.6
+        return Double(distance) <= Double(max(x.count, y.count)) * 0.5
     }
 }
